@@ -877,7 +877,7 @@ def render_bot(spec, out, poster, voice_path=None):
         if stepped and up >= x_end + 0.999:  # where the bot's own bracket would have closed it
             gx, gy = px(x_end), py(plan["price"])
             d.ellipse([u(gx - 10), u(gy - 10), u(gx + 10), u(gy + 10)], fill=EM if plan["inr"] >= 0 else RED)
-            word = {"TARGET": "TARGET HIT", "STOP": "STOPPED OUT", "15:15": "15:15 CLOSE"}[plan["outcome"]]
+            word = {"TARGET": "TARGET HIT", "STOP": "STOPPED OUT", "15:09": "15:09 CLOSE", "15:15": "15:15 CLOSE"}[plan["outcome"]]
             # left of the marker, a little above it: clear of the level tags on the right edge
             f = F("Black", 20); w = f.getlength(word) / K + 18; cx = max(box[0] + w / 2 + 4, gx - 18 - w / 2)
             cy = max(box[1] + 18, gy - 26)

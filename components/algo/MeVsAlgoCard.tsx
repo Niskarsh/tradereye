@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Card } from '@/components/setups/parts';
 import type { MeVsAlgoRow, MeVsAlgoTotals } from '@/lib/algoLive/meVsAlgo';
+import { rowKey } from '@/lib/algoLive/meVsAlgoKey';
 
 const NEEDED = 20;
 const inr = (x: number | null) => (x === null ? '–' : `${x > 0 ? '+' : x < 0 ? '−' : ''}₹${Math.abs(Math.round(x)).toLocaleString('en-IN')}`);
@@ -22,9 +23,27 @@ export function MeVsAlgoCard({ token }: { token: string | null | undefined }) {
     }).catch((e) => setErr((e as Error).message));
   };
   useEffect(load, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [saving, setSaving] = useState('');
+  // leave a trade out of the totals (not his doing, e.g. a stop that did not work) or count it again
+  const toggle = async (r: MeVsAlgoRow) => {
+    let reason = '';
+    if (!r.excluded) {
+      const x = window.prompt(`Leave ${r.symbol} (${r.date.slice(5)}) out of Me vs Algo? Why (shown next to it):`, 'Stop did not work: not my doing');
+      if (x === null) return;
+      reason = x;
+    }
+    const k = rowKey(r);
+    setSaving(k); setErr('');
+    try {
+      const res = await fetch('/api/algo/me-vs-algo', { method: 'POST', headers: { 'x-dhan-token': token ?? '', 'Content-Type': 'application/json' }, body: JSON.stringify({ key: k, exclude: !r.excluded, reason }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.message ?? `HTTP ${res.status}`);
+      load();
+    } catch (e) { setErr((e as Error).message); } finally { setSaving(''); }
+  };
   const t = d?.totals;
   return (
-    <Card title="Me vs Algo" sub="Every Algo Live trade: what it proposed, what you did, and what would have happened if you had left the stop and target alone. After charges. The untouched result uses the backtest's fill rules, so it is an estimate.">
+    <Card title="Me vs Algo" sub="Every Algo Live trade: what it proposed, what you did, and what would have happened if you had left the stop and target alone. After charges. Where you stepped in, the untouched result uses the backtest's fill rules, so it is an estimate; a trade you left alone shows your real result (difference ₹0). Out by 15:09 (Dhan squares off at 15:10). Leave out a trade that went wrong for a reason that was not you: it stays listed but not in the totals.">
       <button className="w-fit rounded-lg border px-3 py-1.5 text-xs font-bold" onClick={load}>Refresh</button>
       {err && <p className="text-xs text-data-red-text">{err}</p>}
       {!d && !err && <p className="flex items-center gap-2 text-xs text-ink-3"><Loader2 className="h-4 w-4 animate-spin" />Reading trades…</p>}
@@ -36,14 +55,15 @@ export function MeVsAlgoCard({ token }: { token: string | null | undefined }) {
           <div><p className="text-[10px] uppercase tracking-widest text-ink-3">You stepped in</p><p className="font-mono font-bold">{t.steppedIn} of {t.closed} <span className="text-[11px] font-normal text-ink-3">({t.helped} helped, {t.hurt} hurt{t.unclear ? `, ${t.unclear} unclear` : ''})</span></p></div>
         </div>
       )}
+      {t && t.excluded > 0 && <p className="text-[11px] text-ink-3">{t.excluded} trade{t.excluded === 1 ? '' : 's'} left out of these totals.</p>}
       {t && t.steppedIn < NEEDED && <p className="text-xs text-ink-2">Too few yet to judge your exits: {t.steppedIn} of {NEEDED} trades where you stepped in.</p>}
       {d && d.rows.length > 0 && (
         <div className="overflow-x-auto"><table className="w-full min-w-[860px] text-xs"><thead><tr className="border-b border-line text-[10px] font-black uppercase tracking-widest text-ink-3">
           <th className="px-2 py-1.5 text-left">Day</th><th className="px-2 py-1.5 text-left">Stock</th><th className={TH}>Entry</th><th className={TH}>Stop</th><th className={TH}>Target</th>
-          <th className={TH}>You got out</th><th className={TH}>Best move</th><th className={TH}>Untouched</th><th className={TH}>You</th><th className={TH}>Untouched ₹</th><th className={TH}>Difference</th>
+          <th className={TH}>You got out</th><th className={TH}>Best move</th><th className={TH}>Untouched</th><th className={TH}>You</th><th className={TH}>Untouched ₹</th><th className={TH}>Difference</th><th className={TH}></th>
         </tr></thead><tbody>
           {d.rows.map((r) => (
-            <tr key={`${r.date}-${r.symbol}-${r.time}`} className="border-b border-line/60 font-mono tabular-nums">
+            <tr key={`${r.date}-${r.symbol}-${r.time}`} className={`border-b border-line/60 font-mono tabular-nums ${r.excluded ? 'opacity-50' : ''}`}>
               <td className="px-2 py-1.5">{r.date.slice(5)} {r.time}</td><td className="px-2 py-1.5 font-sans font-bold">{r.symbol}</td>
               <td className={TH}>{r.entry.toFixed(2)}</td><td className={TH}>{r.stop.toFixed(2)}</td><td className={TH}>{r.target.toFixed(2)}</td>
               <td className={TH}>{r.myExit !== null ? `${r.myExit.toFixed(2)}${r.myTime ? ` · ${r.myTime}` : ''} · ${r.myHow}` : r.myHow}{r.lastStop !== null && Math.abs(r.lastStop - r.stop) > 0.01 ? ` · stop moved to ${r.lastStop.toFixed(2)}` : ''}</td>
@@ -52,7 +72,10 @@ export function MeVsAlgoCard({ token }: { token: string | null | undefined }) {
                 {r.throughTicks !== null && <span className="block text-[10px] text-ink-3">{r.throughTicks} tick{r.throughTicks === 1 ? '' : 's'} past target</span>}
                 {r.fillDoubt && <span className="block text-[10px] text-brand-accent">fill uncertain{r.ifNoFill ? `; if not filled: ${r.ifNoFill.outcome === 'OPEN' ? 'still open' : r.ifNoFill.outcome} · ${r.ifNoFill.time}${r.ifNoFill.inr !== null ? ` · ${inr(r.ifNoFill.inr)}` : ''}` : ''}</span>}</td>
               <td className={`${TH} ${tone(r.myInr)}`}>{inr(r.myInr)}</td><td className={`${TH} ${tone(r.planInr)}`}>{inr(r.planInr)}</td>
-              <td className={`${TH} font-bold ${r.fillDoubt ? 'text-ink-3' : tone(r.diffInr)}`}>{inr(r.diffInr)}{r.fillDoubt ? ' ?' : ''}</td>
+              <td className={`${TH} font-bold ${r.fillDoubt ? 'text-ink-3' : tone(r.diffInr)}`}>{inr(r.diffInr)}{r.fillDoubt ? ' ?' : ''}
+                {r.planIsMine && <span className="block text-[10px] font-normal text-ink-3">left alone</span>}
+                {r.excluded && <span className="block text-[10px] font-normal text-ink-3">left out: {r.excluded}</span>}</td>
+              <td className={TH}><button className="rounded border px-2 py-0.5 font-sans text-[10px] font-bold" disabled={saving === rowKey(r)} onClick={() => toggle(r)}>{saving === rowKey(r) ? '…' : r.excluded ? 'Count it' : 'Leave out'}</button></td>
             </tr>
           ))}
         </tbody></table></div>

@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { Card, rr } from '@/components/setups/parts';
+import { modelMonths } from '@/lib/algoLive/modelMonth';
 
 /**
  * Algo Live: the strategy an Algo Lab iteration picked (iteration 10 so far; the model says which: lib/algoLive/active.ts),
@@ -10,8 +11,8 @@ import { Card, rr } from '@/components/setups/parts';
  *   1. Day list (before the open): the stocks the backtest would look at today, comma separated for the Order Book.
  *   2. 09:25: the shortlist (the model's view after the first 10 minutes) to veto from.
  *   3. 09:35-10:55: at each 10-minute close the first 2 that clear the bar are shorted through trading-scaler
- *      (stop and target ½ the usual daily range, ₹300 risk), unless vetoed or not armed. trading-scaler closes
- *      whatever is still open at 15:15.
+ *      (stop and target ½ the usual daily range, ₹300 risk), unless vetoed or not armed. Dhan squares off
+ *      intraday positions at 15:10 with a charge, so this page closes whatever is still open at 15:08.
  * Keep this page open in the morning: it drives the closes.
  *
  * Which iteration it trades is switched at the top: iteration 10 (narrow: ₹250-340, 2 a day, sized by risk) or iteration
@@ -99,10 +100,14 @@ export default function AlgoLivePage() {
     }, 15_000);
     return () => clearInterval(t);
   }, [following, mstart, readModelRun, refresh]);
+  // which month to make it for: this month, or next month once this month's last session is over
+  const [mfor, setMfor] = useState<'current' | 'next'>('current');
   const makeModel = async () => {
-    if (snap?.model && snap.model.month === ist(Date.now()).date.slice(0, 7) && !window.confirm('This month already has its model. Make it again?')) return;
+    const mm = modelMonths(Date.now()), month = mfor === 'next' ? mm.next : mm.current;
+    if (mfor === 'next' && !mm.nextAllowed) { setMmsg(`${mon(mm.next)}'s model can be made once this month's last session is over (after 15:30 on its last weekday).`); return; }
+    if (snap?.model && snap.model.month === month && !window.confirm(`${mon(month)} already has its model. Make it again?`)) return;
     setMmsg(''); setBusy('model');
-    try { await api('/api/algo-live/model', {}); setMstart(Date.now()); setMmsg('Started on GitHub: it takes a few minutes. You can leave this page.'); }
+    try { await api('/api/algo-live/model', { month }); setMstart(Date.now()); setMmsg(`Started on GitHub for ${mon(month)}: it takes a few minutes. You can leave this page.`); }
     catch (e) { setMmsg((e as Error).message); }
     finally { setBusy(''); }
   };
@@ -110,6 +115,7 @@ export default function AlgoLivePage() {
 
   const st = snap?.state, model = snap?.model;
   const today = ist(now);
+  const mm = modelMonths(now);
   const stale = !!snap && snap.date !== today.date;
   useEffect(() => { if (stale) refresh(); }, [stale, refresh]);
 
@@ -202,12 +208,12 @@ export default function AlgoLivePage() {
     } catch (e) { setErr((e as Error).message); setKillMsg('Could not confirm the kill switch: check it in Dhan.'); await refresh(); } finally { setBusy(''); }
   };
 
-  // the orders' fate from Dhan every 2 minutes while anything is open; a backup square-off at 15:16 (trading-scaler does it at 15:15)
+  // the orders' fate from Dhan every 2 minutes while anything is open; a backup square-off at 15:08, before Dhan's own (charged) square-off at 15:10
   const open = (st?.orders ?? []).some((o) => !['REJECTED', 'ERROR', 'CANCELLED', 'CLOSED', 'NOT_SENT'].includes(o.status));
   useEffect(() => {
     if (!open || !token || stale) return;
     if (today.sec % 120 === 0 && today.sec > 9 * 3600 + 35 * 60 && today.sec < 15 * 3600 + 31 * 60) scalerCall('status');
-    if (!squaredOff.current && today.sec >= 15 * 3600 + 16 * 60 && today.sec < 15 * 3600 + 25 * 60) { squaredOff.current = true; scalerCall('squareoff'); }
+    if (!squaredOff.current && today.sec >= 15 * 3600 + 8 * 60 && today.sec < 15 * 3600 + 10 * 60) { squaredOff.current = true; scalerCall('squareoff'); }
   }, [today.sec, open, token, stale, scalerCall]);
 
   const shown = view ?? Math.max(-1, ...Object.keys(st?.ticks ?? {}).map(Number));
@@ -224,7 +230,7 @@ export default function AlgoLivePage() {
       <div className="page-shell pt-6 space-y-4">
         <header className="border-b border-line pb-3">
           <h1 className="text-2xl font-black tracking-tighter">Algo Live</h1>
-          <p className="text-[9px] font-bold uppercase tracking-[0.2em] text-ink-3">F · short · 09:35–10:55 · first {model?.rules.cap ?? (wide ? 3 : 2)} a day · stop and target ½ the usual daily range · {wide ? `${lakh(position)} positions · ₹100 cr+ a day · market gate` : `₹${risk} risk`} · out by 15:15</p>
+          <p className="text-[9px] font-bold uppercase tracking-[0.2em] text-ink-3">F · short · 09:35–10:55 · first {model?.rules.cap ?? (wide ? 3 : 2)} a day · stop and target ½ the usual daily range · {wide ? `${lakh(position)} positions · ₹100 cr+ a day · market gate` : `₹${risk} risk`} · out by 15:09</p>
         </header>
         {err && <p className="rounded-lg border border-data-red/50 bg-data-red/10 px-3 py-2 text-xs text-data-red-text">{err}</p>}
         {!token && <p className="text-xs text-brand-accent">Log in on the Dhan login tab first: this page needs your Dhan token.</p>}
@@ -261,21 +267,27 @@ export default function AlgoLivePage() {
                 <p className="text-sm">
                   {model.standAside ? <b className="text-brand-accent">Standing aside this month: no bar made money on the 3 months before.</b>
                     : <>Bar <b className="font-mono">{r4(model.threshold)}</b> predicted (a stock must be above it) · on the 3 months before: {model.valTrades} trades in {model.valDays} days, <b className="font-mono">{rr(model.valR)}</b> a trade.</>}
-                  {model.month !== today.date.slice(0, 7) && <b className="block text-data-red-text">This model is for {mon(model.month)}: {wide ? 'run Algo Lab (it builds the dataset)' : 're-run the backtest on My Setups'}, then press Make this month&apos;s model below.</b>}
+                  {model.month > today.date.slice(0, 7) && <b className="block text-data-green">Ready for {mon(model.month)}: it starts trading on that month&apos;s first session.</b>}
+                  {model.month < today.date.slice(0, 7) && <b className="block text-data-red-text">This model is for {mon(model.month)}: {wide ? 'run Algo Lab (it builds the dataset)' : 're-run the backtest on My Setups'}, then press Make this month&apos;s model below.</b>}
                 </p>
               )}
               <div className="mt-2 rounded-lg border border-line px-3 py-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <button className={`${btn} ${!model || model.month !== today.date.slice(0, 7) ? 'border-brand-accent bg-brand-accent/15 text-brand-accent' : ''}`}
+                  <button className={`${btn} ${!model || model.month < today.date.slice(0, 7) ? 'border-brand-accent bg-brand-accent/15 text-brand-accent' : ''}`}
                     disabled={!!busy || following || mrun === undefined} onClick={makeModel}>
-                    {busy === 'model' ? 'Starting…' : following ? 'Making the model…' : "Make this month's model"}
+                    {busy === 'model' ? 'Starting…' : following ? 'Making the model…' : 'Make the model for'}
                   </button>
+                  <select className="rounded-lg border border-line bg-transparent px-2 py-1.5 text-xs font-bold" value={mfor} disabled={!!busy || following}
+                    onChange={(e) => setMfor(e.target.value as 'current' | 'next')}>
+                    <option value="current">{mon(mm.current)} (this month)</option>
+                    <option value="next" disabled={!mm.nextAllowed}>{mon(mm.next)} (next month{mm.nextAllowed ? '' : ': after 15:30 on this month\'s last weekday'})</option>
+                  </select>
                   {following && <Loader2 className="h-4 w-4 animate-spin text-ink-3" />}
                 </div>
                 <p className="mt-1 text-[11px] text-ink-3">
                   {wide
-                    ? <>Trains {mon(today.date.slice(0, 7))}&apos;s iteration 15 model from the latest Algo Lab dataset (press Run on Algo Lab first, once a month, outside 08:40–11:15; the dataset is kept 7 days). Takes 20–60 minutes on GitHub.</>
-                    : <>Trains {mon(today.date.slice(0, 7))}&apos;s model from the latest finished backtest (run the backtest on My Setups first, once a month). Takes a few minutes on GitHub.</>}
+                    ? <>Trains the chosen month&apos;s iteration 15 model from the latest Algo Lab dataset (press Run on Algo Lab first, once a month, outside 08:40–11:15; the dataset is kept 7 days). Takes 20–60 minutes on GitHub.</>
+                    : <>Trains the chosen month&apos;s model from the latest finished backtest (press Re-run on My Setups first, once a month: after 15:30 on the month&apos;s last day, so the whole month is in). Takes a few minutes on GitHub.</>}
                 </p>
                 {mrun && (
                   <p className="mt-1 text-[11px]">
@@ -384,7 +396,7 @@ export default function AlgoLivePage() {
               {!!st?.vetoes.length && <p className="text-[11px] text-ink-2">Vetoed: {st.vetoes.map((v) => <button key={v} className="mr-1 underline" onClick={() => control({ veto: v, on: false })}>{v} ✕</button>)}</p>}
             </Card>
 
-            <Card title="4 · Orders" sub="Sent through trading-scaler (the server Dhan allows to place orders). It closes anything still open at 15:15; this page does it again at 15:16 if it is open." right={
+            <Card title="4 · Orders" sub="Sent through trading-scaler (the server Dhan allows to place orders). Dhan squares off anything still open at 15:10 (with a charge): this page closes it at 15:08 if it is open. trading-scaler's own square-off is at 15:15, too late." right={
               <div className="flex gap-2">
                 <button className={btn} disabled={!token || !!busy} onClick={() => scalerCall('status')}>Refresh</button>
                 <button className={`${btn} border-data-red/60 text-data-red-text`} disabled={!token || !!busy} onClick={() => { if (confirm('Close every position the bot opened today, now, at market?')) scalerCall('squareoff'); }}>Square off now</button>

@@ -6,6 +6,7 @@ import { STATUS_KEY, getJson, type RunStatus } from '@/lib/setups/store';
 import { WIDE_STATUS_KEY } from '@/lib/ml/wideJob';
 import { loadSettings } from '@/lib/algoLive/engine';
 import { liveStore } from '@/lib/algoLive/store';
+import { modelMonths } from '@/lib/algoLive/modelMonth';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,8 +24,9 @@ export async function GET(req: Request) {
 }
 
 /**
- * POST -> starts the model workflow of the model the page is switched to, for this month, from the latest dataset still kept
- * (the backtest's for narrow, Algo Lab's for wide; the workflow's own defaults: both inputs empty). Refused while a run is
+ * POST { month?: "YYYY-MM" } -> starts the model workflow of the model the page is switched to, for this month (default) or
+ * next month (only once this month's last session is over: lib/algoLive/modelMonth.ts), from the latest dataset still kept
+ * (the backtest's for narrow, Algo Lab's for wide). Refused while a run is
  * already queued or running, or while the dataset it needs is still being built.
  */
 export async function POST(req: Request) {
@@ -32,6 +34,11 @@ export async function POST(req: Request) {
   if (!g.ok) return g.res;
   try {
     const { version } = await loadSettings(liveStore);
+    const body = await req.json().catch(() => ({})) as { month?: string };
+    const mm = modelMonths(Date.now());
+    const month = typeof body.month === 'string' && body.month ? body.month : mm.current;
+    if (month !== mm.current && month !== mm.next) return NextResponse.json({ error: 'BAD_MONTH', message: `Only ${mm.current} or ${mm.next} can be made now.` }, { status: 400 });
+    if (month === mm.next && !mm.nextAllowed) return NextResponse.json({ error: 'TOO_EARLY', message: `${mm.next}'s model can be made once this month's last session is over (after 15:30 on its last weekday).` }, { status: 409 });
     if (version === 'wide') {
       // the wide model learns from the newest Algo Lab dataset: the model jobs may still run, the dataset must be done
       const lab = await getJson<RunStatus>({ get: getChunk, put: putChunk }, WIDE_STATUS_KEY).catch(() => undefined);
@@ -43,7 +50,7 @@ export async function POST(req: Request) {
     }
     const last = await latestWorkflowRun(WORKFLOW[version]);
     if (last && last.status !== 'completed') return NextResponse.json({ error: 'BUSY', message: 'A model run is already going: wait for it to finish.', run: last }, { status: 409 });
-    await dispatchWorkflow(WORKFLOW[version], {}, version === 'wide' ? 'the Algo Live model (wide) workflow' : 'the Algo Live model workflow');
-    return NextResponse.json({ ok: true, startedAt: Date.now() });
+    await dispatchWorkflow(WORKFLOW[version], { month }, version === 'wide' ? 'the Algo Live model (wide) workflow' : 'the Algo Live model workflow');
+    return NextResponse.json({ ok: true, startedAt: Date.now(), month });
   } catch (e) { return fail(e); }
 }
