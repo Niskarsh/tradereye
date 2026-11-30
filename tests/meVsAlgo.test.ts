@@ -37,7 +37,7 @@ test('an exit that gave up a target counts against him', () => {
 test('same minute touching both is a stop; a target must trade through; nothing hit stays open until the session ends', () => {
   assert.equal(untouched(order, 300, candles([['09:40', 304, 295]]), true)!.outcome, 'STOP');
   assert.equal(untouched(order, 300, candles([['09:40', 301, 296]]), false)!.outcome, 'OPEN');
-  assert.equal(untouched(order, 300, candles([['09:40', 301, 296]]), true)!.outcome, '15:15');
+  assert.equal(untouched(order, 300, candles([['09:40', 301, 296]]), true)!.outcome, '15:09');
 });
 
 test('trades left alone are not counted as stepping in; the journal reads a negative net P&L', () => {
@@ -66,4 +66,33 @@ test('a target traded well through is not in doubt', () => {
   const r = judge(D, order, mine({ exitTime: '10:00:00', avgExit: 299, netPnl: 50 }), candles([['09:40', 300, 299], ['10:30', 298, 295]]), true)!;
   assert.equal(r.throughTicks, 20);
   assert.equal(r.fillDoubt, false);
+});
+
+test('a trade left alone shows his real result: no made-up difference from the estimate', () => {
+  // stopped out by the bracket: the estimate would add a tick of slippage and estimated charges
+  const c = candles([['09:40', 301, 299], ['10:10', 304.2, 301]]);
+  const r = judge(D, order, mine({ avgExit: 304.05, exitTime: '10:10:00', exitType: 'STOP', netPnl: -330 }), c, true)!;
+  assert.equal(r.steppedIn, false);
+  assert.equal(r.diffInr, 0);
+  assert.equal(r.planInr, -330);
+  assert.equal(r.planIsMine, true);
+});
+
+test('the session ends at 15:09 (Dhan squares off at 15:10); closing by hand just before it is not stepping in', () => {
+  const c = candles([['09:40', 301, 299], ['15:05', 301, 299], ['15:08', 301, 299], ['15:12', 310, 290]]);
+  const u = untouched(order, 300, c, true)!;
+  assert.equal(u.outcome, '15:09');
+  assert.equal(u.minute, 15 * 60 + 9);
+  const r = judge(D, order, mine({ avgExit: 299.5, exitTime: '15:07:30', exitType: 'MANUAL', netPnl: 10 }), c, true)!;
+  assert.equal(r.steppedIn, false);
+  assert.equal(r.diffInr, 0);
+});
+
+test('a trade left out stays listed but is not in the totals', () => {
+  const c = candles([['09:40', 300, 299], ['09:50', 300, 299.8], ['10:30', 299, 295]]);
+  const r = judge(D, order, mine({ exitTime: '09:50:00', avgExit: 299.8, netPnl: -20 }), c, true)!;
+  const t = totalsOf([{ ...r, excluded: 'stop did not work' }, r]);
+  assert.equal(t.excluded, 1);
+  assert.equal(t.closed, 1);
+  assert.equal(t.diffInr, r.diffInr);
 });

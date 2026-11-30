@@ -22,7 +22,7 @@ export interface BotSpec {
   /** where he got out (journal), the result after charges, and how ("MANUAL", "STOP", "TARGET"...) */
   mine: { idx: number; price: number; inr: number; how: string };
   /** the bracket left alone (backtest fill rules); null when it would still be open or there are no candles after */
-  plan: { idx: number; price: number; outcome: 'TARGET' | 'STOP' | '15:15'; inr: number } | null;
+  plan: { idx: number; price: number; outcome: 'TARGET' | 'STOP' | '15:09'; inr: number } | null;
   /** he closed it himself before the bracket did */
   stepped: boolean;
   /** the bot's line, shown big on the opening frame (e.g. "He touched my trade. Cost him ₹520.") */
@@ -70,7 +70,7 @@ export function buildBotSpec(row: MeVsAlgoRow, day: Candles, line: string, voice
   const win = cs.slice(from, to + 1);
   const idx = (sec: number) => Math.max(0, Math.min(win.length - 1, at(sec) - from));
   const plan = planSec !== undefined && row.planExit !== null && row.planInr !== null
-    ? { idx: idx(planSec), price: row.planExit, outcome: row.planOutcome as 'TARGET' | 'STOP' | '15:15', inr: row.planInr } : null;
+    ? { idx: idx(planSec), price: row.planExit, outcome: row.planOutcome as 'TARGET' | 'STOP' | '15:09', inr: row.planInr } : null;
   return {
     kind: 'bot', symbol: row.symbol, dateLabel: dateLabel(row.date), line: line.trim().slice(0, 80), say: voice ? spoken(line) : '',
     panel: { tf: TF, candles: win, entryIdx: idx(entrySec), side: 'SHORT', entry: row.entry, stop: row.stop, target: row.target, qty: row.qty },
@@ -102,7 +102,7 @@ export function botFacts(s: BotSpec, date: string): string {
   return [
     `Algo Live (his own trading bot) SHORTED ${s.symbol} on ${date} at ${t(p.entryIdx)}: entry ${p.entry}, stop ${p.stop}, target ${p.target}, ${p.qty} shares.`,
     `He got out at ${s.mine.price} at ${t(s.mine.idx)} (${s.mine.how}): ${inr(s.mine.inr)} after charges.`,
-    s.plan ? `Left untouched, the bot's own bracket would have ended ${s.plan.outcome === 'TARGET' ? 'at its target' : s.plan.outcome === 'STOP' ? 'at its stop' : 'at the 15:15 close'} (${s.plan.price} at ${t(s.plan.idx)}): ${inr(s.plan.inr)} after charges (an estimate with the backtest's fill rules).`
+    s.plan ? `Left untouched, the bot's own bracket would have ended ${s.plan.outcome === 'TARGET' ? 'at its target' : s.plan.outcome === 'STOP' ? 'at its stop' : 'at the 15:09 close (before the 15:10 broker square-off)'} (${s.plan.price} at ${t(s.plan.idx)}): ${inr(s.plan.inr)} after charges (an estimate with the backtest's fill rules).`
       : 'What the untouched bracket would have done is not known (still open, or no candles after).',
     s.stepped && s.plan ? `He stepped in: ${s.mine.inr - s.plan.inr >= 0 ? 'that SAVED' : 'that COST'} him ${inr(Math.abs(s.mine.inr - s.plan.inr)).slice(1)} against leaving it alone.` : 'He did not step in: the bot\'s bracket closed it.',
   ].join('\n');
