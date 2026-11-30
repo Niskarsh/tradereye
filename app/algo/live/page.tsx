@@ -12,7 +12,7 @@ import { modelMonths } from '@/lib/algoLive/modelMonth';
  *   2. 09:25: the shortlist (the model's view after the first 10 minutes) to veto from.
  *   3. 09:35-10:55: at each 10-minute close the first 2 that clear the bar are shorted through trading-scaler
  *      (stop and target ½ the usual daily range, ₹300 risk), unless vetoed or not armed. Dhan squares off
- *      intraday positions at 15:10 with a charge, so this page closes whatever is still open at 15:06.
+ *      intraday positions at 15:10 with a charge, so this page closes whatever is still open at 15:08.
  * Keep this page open in the morning: it drives the closes.
  *
  * Which iteration it trades is switched at the top: iteration 10 (narrow: ₹250-340, 2 a day, sized by risk) or iteration
@@ -208,12 +208,12 @@ export default function AlgoLivePage() {
     } catch (e) { setErr((e as Error).message); setKillMsg('Could not confirm the kill switch: check it in Dhan.'); await refresh(); } finally { setBusy(''); }
   };
 
-  // the orders' fate from Dhan every 2 minutes while anything is open; a backup square-off at 15:06, before Dhan's own (charged) square-off at 15:10
+  // the orders' fate from Dhan every 2 minutes while anything is open; a backup square-off at 15:08, before Dhan's own (charged) square-off at 15:10
   const open = (st?.orders ?? []).some((o) => !['REJECTED', 'ERROR', 'CANCELLED', 'CLOSED', 'NOT_SENT'].includes(o.status));
   useEffect(() => {
     if (!open || !token || stale) return;
     if (today.sec % 120 === 0 && today.sec > 9 * 3600 + 35 * 60 && today.sec < 15 * 3600 + 31 * 60) scalerCall('status');
-    if (!squaredOff.current && today.sec >= 15 * 3600 + 6 * 60 && today.sec < 15 * 3600 + 10 * 60) { squaredOff.current = true; scalerCall('squareoff'); }
+    if (!squaredOff.current && today.sec >= 15 * 3600 + 8 * 60 && today.sec < 15 * 3600 + 10 * 60) { squaredOff.current = true; scalerCall('squareoff'); }
   }, [today.sec, open, token, stale, scalerCall]);
 
   const shown = view ?? Math.max(-1, ...Object.keys(st?.ticks ?? {}).map(Number));
@@ -396,7 +396,7 @@ export default function AlgoLivePage() {
               {!!st?.vetoes.length && <p className="text-[11px] text-ink-2">Vetoed: {st.vetoes.map((v) => <button key={v} className="mr-1 underline" onClick={() => control({ veto: v, on: false })}>{v} ✕</button>)}</p>}
             </Card>
 
-            <Card title="4 · Orders" sub="Sent through trading-scaler (the server Dhan allows to place orders). Dhan squares off anything still open at 15:10 (with a charge): this page closes it at 15:06 if it is open. trading-scaler's own square-off is at 15:15, too late." right={
+            <Card title="4 · Orders" sub="Sent through trading-scaler (the server Dhan allows to place orders). Dhan squares off anything still open at 15:10 (with a charge): this page closes it at 15:08 if it is open. trading-scaler's own square-off is at 15:15, too late." right={
               <div className="flex gap-2">
                 <button className={btn} disabled={!token || !!busy} onClick={() => scalerCall('status')}>Refresh</button>
                 <button className={`${btn} border-data-red/60 text-data-red-text`} disabled={!token || !!busy} onClick={() => { if (confirm('Close every position the bot opened today, now, at market?')) scalerCall('squareoff'); }}>Square off now</button>
