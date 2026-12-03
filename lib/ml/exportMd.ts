@@ -60,8 +60,23 @@ export interface ExportIter18 {
   settings?: { trainMonths: number; minTrainMonths: number; barMonths: number; bars: number[]; maxLooks: number };
   looks?: number;
 }
+/** (iteration 19) scripts/ml_swing.py's block; only what is printed here */
+interface I19P { n: number; netR: number; t: number; sumR?: number }
+interface I19Money { inrMonth: number; retMonth: number; sharpe: number; maxDDPct: number; monthsGreen: number; months: number; capitalFor1L: number | null }
+export interface ExportIter19 {
+  table: { id: string; name: string; dev: I19P; exam: I19P; untouched: I19P; shadow: I19P; random: I19P; vsRandom: number; money: Record<string, I19Money>; indexSharpe: number; corr: number | null; corrMonths: number; stable: [number, number]; checks: { label: string; ok: boolean | null }[]; pass: boolean; tradesPerMonth: number; holdDays: number }[];
+  verdict: { message: string; outcome: string; pick: string | null };
+  modes: Record<string, string>; data: Record<string, unknown>; assumptions: string[]; periods: Record<string, string>;
+  details?: Record<string, { byMonth?: Record<string, number>; latest?: (string | number)[][] }>;
+  intraday?: {
+    table: { id: string; name: string; dev: I19P; exam: I19P; shadow: I19P; untouched: I19P; draws: Record<string, { dev: number; exam: number }>; months?: { month: string; n: number; sumR: number }[] }[];
+    versions: { id: string; name: string; checks: { label: string; ok: boolean }[]; pass: boolean }[];
+    verdict: { message: string; outcome: string; pick: string | null }; control: string; missingBands: string[];
+  };
+  intradayMissing?: string;
+}
 export interface ExportMl {
-  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; runId: string; code?: string | null; createdAt: number; changes?: string[];
+  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; runId: string; code?: string | null; createdAt: number; changes?: string[];
   period?: { from: string; to: string }; examFrom?: string; rows?: number; stocks?: number; days?: number; narrowStocks?: number;
   setup?: { maxPerDay?: number; maxPerSide?: number; riskInr?: number; trainMonths?: number; valMonths?: number };
   best?: string; locked?: string; strategies: Strat[];
@@ -156,7 +171,46 @@ function iter18Md(it: ExportIter18): string {
   return parts.join('\n\n');
 }
 
+/** iteration 19 (swing longs): its own report, nothing intraday in it */
+function iter19Md(raw: ExportMl, it: ExportIter19): string {
+  const when = new Date(raw.createdAt).toISOString().slice(0, 16).replace('T', ' ');
+  const inr = (x: number | null | undefined) => (x == null ? '–' : `₹${Math.round(x).toLocaleString('en-IN')}`);
+  const parts = [
+    `# Algo Lab iteration ${raw.iteration} — run ${raw.runId}`,
+    `- Run: ${when} UTC · code ${raw.code ?? '–'}\n- Data: ${raw.period ? `${raw.period.from} to ${raw.period.to}` : '–'} · daily candles · periods: untouched ${it.periods.untouched}, decide ${it.periods.decide}, exam ${it.periods.exam}, shadow ${it.periods.shadow}\n- Data notes: ${JSON.stringify(it.data)}`,
+    '## What changed\n' + (raw.changes ?? []).map((c) => `- ${c}`).join('\n'),
+    it.intraday
+      ? `## Intraday: entry fixes for Algo Live (judged on exam + untouched months and the draws only)\n**${it.intraday.verdict.outcome}**: ${it.intraday.verdict.message}${it.intraday.missingBands.length ? `\n\nDid not finish: ${it.intraday.missingBands.join(', ')}` : ''}\n\n`
+        + table(['id', 'Version', 'Exam R', 'Exam trades', 'Exam R/trade', 'Untouched', 'Shadow', 'Draws (exam R/trade)', 'Decide (seen)', 'Rule'],
+          it.intraday.table.map((x) => {
+            const v = it.intraday!.versions.find((y) => y.id === x.id);
+            return [x.id, x.name, f(x.exam.sumR ?? 0, 1), x.exam.n, r(x.exam.netR), x.untouched.n ? `${r(x.untouched.netR)} (t ${f(x.untouched.t, 1)}, ${x.untouched.n})` : '–',
+              x.shadow.n ? `${r(x.shadow.netR)} (${x.shadow.n})` : '–', Object.entries(x.draws).map(([k, d]) => `${k} ${r(d.exam)}`).join(', '), `${r(x.dev.netR)} (t ${f(x.dev.t, 1)}, ${x.dev.n})`,
+              x.id === it.intraday!.control ? 'control' : v?.pass ? 'PASS' : 'fail'];
+          }))
+        + '\n\n' + it.intraday.versions.map((x) => `- **${x.id}**: ${x.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}`).join('\n')
+        + '\n\n' + it.intraday.table.map((x) => `- ${x.id} by month: ${(x.months ?? []).filter((m) => m.n).map((m) => `${m.month} ${f(m.sumR, 1)}R`).join(' · ')}`).join('\n')
+      : `## Intraday\nThe intraday part ${it.intradayMissing ?? 'is missing'}.`,
+    `## Swing verdict (rule fixed before the run)\n**${it.verdict.outcome}**: ${it.verdict.message}`,
+    `## Swing: every version (decide months, after costs, ${it.modes.cash ?? ''})\n` + table(
+      ['id', 'Trades', 'R/trade', 't', 'vs random', '₹/month', '₹/month MTF', '₹/month at ₹25L', 'Worst drop', 'Sharpe (Nifty)', 'Exam', 'Before 2018', 'Shadow', 'Corr. Algo Live', 'Stable', 'Trades/mo', 'Hold days', 'Rule'],
+      it.table.map((x) => [x.id, x.dev.n, r(x.dev.netR), f(x.dev.t, 1), r(x.vsRandom), inr(x.money.cash?.inrMonth), inr(x.money.mtf?.inrMonth), inr(x.money.scale?.inrMonth),
+        pct(x.money.cash?.maxDDPct ?? 0), `${f(x.money.cash?.sharpe, 2)} (${f(x.indexSharpe, 2)})`, x.exam.n ? `${f(x.exam.sumR ?? 0, 1)}R (${x.exam.n})` : '–',
+        x.untouched.n ? `${r(x.untouched.netR)} (${x.untouched.n})` : '–', x.shadow.n ? `${r(x.shadow.netR)} (${x.shadow.n})` : '–',
+        x.corr == null ? `– (${x.corrMonths} months)` : f(x.corr, 2), `${x.stable[0]}/${x.stable[1]}`, x.tradesPerMonth, x.holdDays, x.pass ? 'PASS' : 'fail']),
+    ),
+    '## The rule, version by version\n' + it.table.map((x) => `- **${x.id}** (${x.pass ? 'PASS' : 'fail'}): ${x.checks.map((c) => `${c.ok == null ? '–' : c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}`).join('\n'),
+  ];
+  for (const [id, d] of Object.entries(it.details ?? {})) {
+    if (!d.byMonth || !it.table.find((x) => x.id === id && (x.pass || id === it.verdict.pick))) continue;
+    parts.push(`## ${id}: ₹ by month (realised, ₹20,000 cash)\n` + Object.entries(d.byMonth).map(([m, v]) => `${m} ${inr(v)}`).join(' · '));
+  }
+  parts.push('## Assumptions\n' + it.assumptions.map((a) => `- ${a}`).join('\n'));
+  return parts.join('\n\n') + '\n';
+}
+
 export function mlToMarkdown(raw: ExportMl): string {
+  if (raw.iter19) return iter19Md(raw, raw.iter19);
   const ml = relabelSized(raw); // sized versions: money and labels at their own size (lib/ml/sized.ts)
   const out: string[] = [];
   const un = Array.isArray(ml.untouched) ? ml.untouched : ml.untouched ? [ml.untouched] : [];

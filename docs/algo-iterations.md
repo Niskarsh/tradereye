@@ -38,6 +38,7 @@ target ¾, out by 15:15). "Earlier" is the months before May 2026; "exam" is May
 | 16 | Not better; every version failed the exam. Iteration 15's pick re-run: +0.06R (t 2.2), exam lost every month after costs (−11.9R, iteration 15's run had +3.6R: training luck around zero). 2026 after costs negative at every size; before costs ~+0.03R. Liquidity sizing made positions bigger (₹12–25 lakh), not better. Never standing aside: +7.6R on the decide months stood aside, −5.9R in Oct 2026. Placebo clean | | | | | | | done 11 Nov |
 | 17 | Back to iteration 10 (F as live, real fills) as the control A, against B learning from losses (veto + early exit after candle 1-3, lessons gated by four checks), C chart structures (sweep, FVG, BOS/CHoCH, flip, supply; plus a random-lines twin), D results days + sector, in every combination (B, C, D, B+C, B+D, C+D, B+C+D), each with break-even after costs at 80% / 90%. Own workflow (algo-lab-17.yml), Run button on Algo Lab | | | | | | | to run |
 | 18 | F's entries (iteration 10's recipe) on ₹250–340 (iteration 10 itself) and ₹250–1000 (iteration 12's universe), each on every stock (A), its wider-range half (T) and narrower-range half (N), with dynamic exits: every 10 min in a trade (1-minute data) an exit model may exit, move to break-even after costs or trail the stop, from the trade's state and volume-price facts (effort vs result, climax, volume with vs against, dry-up, pressure, VWAP, heaviest-volume price); X vs X0 (no volume-price) vs random exits; a learning curve by half-year. Own workflow (algo-lab-18.yml), Run button on Algo Lab | | | | | | | to run |
+| 19 | Two parts. Intraday: Algo Live's strategy with entries only until 09:55, on ₹250–1000, and both, judged only on the exam + untouched months and the draws (the ideas came from the decide months of iterations 12 and 18). Swing: a second engine, swing longs in cash delivery on daily candles of every liquid NSE stock since 2015 (turnover ₹5 crore+, price ₹100+). Setups: pullback in an uptrend, 20/55-day breakout on 1.5× volume, relative strength (weekly), results-day gap on 2× volume, an ML pick among them; exits: stop 2× daily range with a 2R target / a 10-day-low trail / out after 5 or 10 days; with / without a Nifty 500 > 50-day filter (48 versions). Judged at ₹20,000 cash, 3 positions; also MTF 4× and ₹25 lakh. Controls: random entries, holding the Nifty 500, correlation with Algo Live. Own workflow (algo-lab-19.yml), Run button on Algo Lab | | | | | | | to run |
 
 Iterations 5–6 shorts (reversal: fading a failed morning pop): mostly at 09:35, in volatile stocks that ran up over 5 and 20 days, made the day's high in
 the first 20 minutes and are already 1.6 ATR below it.
@@ -58,3 +59,14 @@ share one set of models; 5 training draws); `scripts/ml_iter18_exits.py <band>` 
 on the looks of all of F's possible trades before that month and sets the bar to act on each version's own earlier trades;
 `scripts/ml_iter18_exits.py merge` puts both bands together and applies the rule fixed before the run. A band that fails
 does not stop the other from being filed. `ml_walkforward.py` is not changed.
+
+Iteration 19 (research only; `.github/workflows/algo-lab-19.yml`, Run button on Algo Lab), intraday part: after the swing
+data job, iteration 18's two dataset jobs run again (`scripts/ml-iter18-grid.ts` with STATUS=iter19; the swing data job hands
+each band its own copy of the Dhan token), `scripts/ml_iter19_intraday.py` runs the walk-forward per band and draw (entries to
+10:55 and to 09:55 share the models) and `... merge` applies the rule against Algo Live as now (N1055).
+Swing part: `lib/ml/swingJob.ts` fetches daily
+candles of every NSE equity (ETFs left out) and the Nifty 500 from 2015 in 4-year pieces, NSE's results calendar when NSE
+answers, and Algo Live's month-by-month result (iteration 18's A340_S) for the correlation check; `scripts/ml_swing.py` runs
+every setup, exit and filter through a portfolio of at most 3 positions at ₹20,000 (and MTF / ₹25 lakh), against random entries
+and the Nifty 500, and applies the rule fixed before the run. Periods: untouched to 2017, decide 2018 to Apr 2026, exam May-Oct
+2026, shadow from Nov 2026. Survivorship (only stocks listed today) flatters longs: the bar is higher for it.

@@ -46,6 +46,8 @@ export interface I18Deps {
   override?: boolean;
   /** the ₹250-1000 band (iteration 12's universe) instead of ₹250-340 */
   wide?: boolean;
+  /** where progress goes (iteration 19 builds the same datasets for its intraday part): default iteration 18's */
+  statusKey?: string;
 }
 
 async function pool<T>(items: T[], n: number, fn: (x: T, i: number) => Promise<void>) {
@@ -114,9 +116,9 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
     if (!force && now() - lastStatus < 5000) return;
     lastStatus = now();
     // the other band's job failed: keep its message on the page (this band carries on, its results are still filed)
-    const cur = await getJson<RunStatus>(deps.store, I18_STATUS_KEY).catch(() => undefined);
+    const cur = await getJson<RunStatus>(deps.store, deps.statusKey ?? I18_STATUS_KEY).catch(() => undefined);
     if (cur?.runId === runId && cur.state === 'failed') return;
-    await putJson(deps.store, I18_STATUS_KEY, { runId, state: 'running', phase, done, total, startedAt, updatedAt: now() } satisfies RunStatus);
+    await putJson(deps.store, deps.statusKey ?? I18_STATUS_KEY, { runId, state: 'running', phase, done, total, startedAt, updatedAt: now() } satisfies RunStatus);
   };
   const perStock = (e: unknown) => {
     if (e instanceof LiveWindowError || !(e instanceof DhanError)) throw e;
@@ -196,6 +198,6 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
   grid.close({ runId, from: fromAll, to, mid: to, riskInr: DEFAULT_PARAMS.riskInr });
   steps.close();
   log(`${band} dataset: ${grid.rows} rows, ${steps.rows} looks, ${stockDays} stock-days (skipped ${skipped})`);
-  await putJson(deps.store, I18_STATUS_KEY, { runId, state: 'running', phase: `${band} dataset done; training the entry models on ${grid.rows.toLocaleString('en-IN')} moments, then the exit models on ${steps.rows.toLocaleString('en-IN')} looks (several hours)`, startedAt, updatedAt: now() } satisfies RunStatus);
+  await putJson(deps.store, deps.statusKey ?? I18_STATUS_KEY, { runId, state: 'running', phase: `${band} dataset done; training the entry models on ${grid.rows.toLocaleString('en-IN')} moments, then the exit models on ${steps.rows.toLocaleString('en-IN')} looks (several hours)`, startedAt, updatedAt: now() } satisfies RunStatus);
   return { rows: grid.rows, stocks: plan.length, stockDays, looks: steps.rows };
 }
