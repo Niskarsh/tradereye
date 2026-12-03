@@ -15,6 +15,10 @@ import { getChunk, putChunk } from '../lib/book/s3';
 import { RUN_ID, getJson, pendingKey, putJson, type RunStatus } from '../lib/setups/store';
 import { runIter18Grid } from '../lib/ml/iter18Job';
 import { I18_STATUS_KEY } from '../lib/ml/iter18Meta';
+import { I19_STATUS_KEY } from '../lib/ml/iter19Meta';
+
+/** STATUS=iter19: the same datasets built for iteration 19's intraday part (its progress shows on iteration 19's card) */
+const STATUS_KEY = process.env.STATUS === 'iter19' ? I19_STATUS_KEY : I18_STATUS_KEY;
 
 const store = { get: getChunk, put: putChunk };
 const BANDS = ['narrow', 'wide'] as const;
@@ -49,10 +53,10 @@ async function main() {
   const token = await takeToken(pendingKey(`${runId}-${band}`));
   if (!token) throw new Error('No Dhan token was handed over for this band (press Run again on Algo Lab).');
   console.log(`::add-mask::${token}`);
-  const prev = await getJson<RunStatus>(store, I18_STATUS_KEY);
+  const prev = await getJson<RunStatus>(store, STATUS_KEY);
   const startedAt = prev?.runId === runId ? prev.startedAt : Date.now();
   const r = await runIter18Grid(runId, startedAt, {
-    store, dhan: new DhanClient({ token }), fetchText, gridDir: process.env.ML_DIR ?? 'ml-data', minGapMs: 500, wide: band === 'wide',
+    store, dhan: new DhanClient({ token }), fetchText, gridDir: process.env.ML_DIR ?? 'ml-data', minGapMs: 500, wide: band === 'wide', statusKey: STATUS_KEY,
     override: process.env.OVERRIDE === 'true', log: (m) => console.log(m),
   });
   console.log(`done (${band}): ${r.rows} rows, ${r.stocks} stocks, ${r.stockDays} stock-days, ${r.looks} looks`);
@@ -63,8 +67,8 @@ main().catch(async (e) => {
     ? (e.isAuth ? 'Dhan rejected the token (expired?). Log in again and press Run.' : e.isNoDataPlan ? 'Dhan refused a data request as "no data plan".' : `Dhan error: ${e.message}`) + ` [Dhan replied HTTP ${e.status}${e.code ? ` ${e.code}` : ''}: ${e.message}]`
     : (e as Error)?.message ?? String(e);
   console.error(`failed: ${msg}`);
-  const prev = await getJson<RunStatus>(store, I18_STATUS_KEY).catch(() => undefined);
+  const prev = await getJson<RunStatus>(store, STATUS_KEY).catch(() => undefined);
   const band = process.env.BAND && process.env.BAND !== 'handoff' ? ` (${process.env.BAND === 'wide' ? '₹250–1000' : '₹250–340'} dataset)` : '';
-  await putJson(store, I18_STATUS_KEY, { runId: process.env.RUN_ID ?? '', state: 'failed', startedAt: prev?.startedAt ?? Date.now(), updatedAt: Date.now(), finishedAt: Date.now(), message: msg + band } satisfies RunStatus).catch(() => {});
+  await putJson(store, STATUS_KEY, { runId: process.env.RUN_ID ?? '', state: 'failed', startedAt: prev?.startedAt ?? Date.now(), updatedAt: Date.now(), finishedAt: Date.now(), message: msg + band } satisfies RunStatus).catch(() => {});
   process.exit(1);
 });

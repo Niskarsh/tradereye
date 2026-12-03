@@ -10,7 +10,15 @@ interface Row {
   money: Record<string, Money>; examMoney: Money; indexSharpe: number; corr: number | null; corrMonths: number; stable: [number, number];
   checks: { label: string; ok: boolean | null }[]; pass: boolean; tradesPerMonth: number; holdDays: number;
 }
+interface IP { n: number; netR: number; t: number; sumR: number }
+interface Intraday {
+  table: { id: string; band: string; bandName: string; name: string; dev: IP; exam: IP; shadow: IP; untouched: IP; draws: Record<string, { dev: number; exam: number }> }[];
+  versions: { id: string; name: string; checks: { label: string; ok: boolean }[]; pass: boolean }[];
+  verdict: { pick: string | null; outcome: string; message: string };
+  control: string; missingBands: string[];
+}
 export interface Iter19 {
+  intraday?: Intraday; intradayMissing?: string;
   table: Row[];
   verdict: { pick: string | null; outcome: string; message: string };
   modes: Record<string, string>; exits: Record<string, string>; setups: Record<string, string>;
@@ -30,9 +38,43 @@ export function Iter19Card({ it }: { it: Iter19 }) {
   const v = it.verdict;
   const sel = it.table.find((r) => r.id === open);
   const setups = [...new Set(it.table.map((r) => r.setup))];
+  const intra = it.intraday;
   return (
     <>
-      <Card title="Iteration 19: a second engine, swing longs" sub={`Held for days in cash delivery, bought at the next open, Dhan's delivery charges. Decide months ${it.periods.decide}; judged at ${it.modes.cash}. Algo Live is not affected by this run.`}>
+      <Card title="Iteration 19, intraday: entry fixes for Algo Live" sub="Algo Live's strategy as now, entries only until 09:55, the ₹250–1000 band, and both. Both ideas were found on the decide months, so only the exam months (May–Oct 2026), the untouched months (Jan–Sep 2022) and the 5 training draws judge them.">
+        {!intra && <p className="text-xs text-data-red-text">The intraday part {it.intradayMissing ?? 'is missing'}.</p>}
+        {intra && (
+          <>
+            <p className={`text-sm font-bold ${intra.verdict.outcome === 'better' ? 'text-data-green' : 'text-data-red-text'}`}>{intra.verdict.message}</p>
+            {!!intra.missingBands.length && <p className="text-xs text-data-red-text">Did not finish: {intra.missingBands.join(', ')}.</p>}
+            <div className="mt-2 overflow-x-auto">
+              <table className="w-full min-w-[760px] text-xs"><thead><tr className={HEAD}>
+                <th className="px-2 py-1.5 text-left">Version</th><th className={TH}>Exam R</th><th className={TH}>Exam trades</th><th className={TH}>Untouched R / trade</th>
+                <th className={TH}>Shadow</th><th className={TH}>5 draws (exam)</th><th className={TH}>Decide (seen)</th><th className={TH}>Rule</th>
+              </tr></thead><tbody>
+                {intra.table.map((r) => {
+                  const v = intra.versions.find((x) => x.id === r.id);
+                  const ex = Object.values(r.draws).map((d) => d.exam);
+                  return (
+                    <tr key={r.id} className={`border-b border-line/60 font-mono tabular-nums ${intra.verdict.pick === r.id ? 'bg-data-green/10' : ''}`}>
+                      <td className="px-2 py-1.5 font-sans">{r.name}</td>
+                      <td className={`${TH} font-bold ${tone(r.exam.sumR, r.exam.n > 0)}`}>{r.exam.n ? `${fx(r.exam.sumR)}R` : '–'}</td><td className={TH}>{r.exam.n}</td>
+                      <td className={`${TH} ${tone(r.untouched.netR, r.untouched.n > 0)}`}>{r.untouched.n ? `${rr(r.untouched.netR)} (${r.untouched.n})` : '–'}</td>
+                      <td className={TH}>{r.shadow.n ? `${rr(r.shadow.netR)} (${r.shadow.n})` : '–'}</td>
+                      <td className={TH}>{ex.length ? `${rr(Math.min(...ex))} to ${rr(Math.max(...ex))}` : '–'}</td>
+                      <td className={`${TH} text-ink-3`}>{rr(r.dev.netR)} ({r.dev.n})</td>
+                      <td className={TH}>{r.id === intra.control ? 'control' : v?.pass ? 'Pass' : `${v?.checks.filter((c) => !c.ok).length ?? 0} ✗`}</td>
+                    </tr>
+                  );
+                })}
+              </tbody></table>
+            </div>
+            <ul className="mt-1 space-y-0.5 text-[11px] text-ink-2">{intra.versions.map((x) => <li key={x.id}><b>{x.name}</b>: {x.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}</li>)}</ul>
+          </>
+        )}
+      </Card>
+
+      <Card title="Iteration 19, swing: a second engine, swing longs" sub={`Held for days in cash delivery, bought at the next open, Dhan's delivery charges. Decide months ${it.periods.decide}; judged at ${it.modes.cash}. Algo Live is not affected by this run.`}>
         <p className={`text-sm font-bold ${v.outcome === 'better' ? 'text-data-green' : 'text-data-red-text'}`}>{v.message}</p>
         {setups.map((setup) => (
           <div key={setup} className="mt-2 overflow-x-auto">

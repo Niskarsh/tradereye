@@ -34,8 +34,14 @@ test('iter19: the downloaded Markdown is its own swing report', async () => {
       verdict: { message: 'Breakout passes', outcome: 'better', pick: 'B20-time10' },
       modes: { cash: '₹20,000 cash, 3 positions' }, data: { stocks: 1800 }, assumptions: ['Survivorship'], periods: { untouched: 'to 2017-12', decide: '2018-01 to 2026-05', exam: 'x', shadow: 'y' },
       details: { 'B20-time10': { byMonth: { '2024-01': 1200 } } },
+      intraday: {
+        table: [{ id: 'N1055', name: '₹250–340 · entries to 10:55', dev: p, exam: { n: 140, netR: 0.03, t: 0.5, sumR: 4.9 }, shadow: { n: 0, netR: 0, t: 0 }, untouched: p, draws: { main: { dev: 0, exam: 0.03 } }, months: [{ month: '2026-07', n: 33, sumR: 8 }] },
+          { id: 'N955', name: '₹250–340 · entries to 09:55', dev: p, exam: { n: 120, netR: 0.08, t: 1.1, sumR: 9.6 }, shadow: { n: 0, netR: 0, t: 0 }, untouched: p, draws: { main: { dev: 0.02, exam: 0.08 } } }],
+        versions: [{ id: 'N955', name: '₹250–340 · entries to 09:55', checks: [{ label: 'more R on the exam months than Algo Live as now', ok: true }], pass: false }],
+        verdict: { message: 'Neither entry fix beats Algo Live', outcome: 'not-better', pick: null }, control: 'N1055', missingBands: ['₹250–1000'],
+      },
     },
   });
-  for (const s of ['# Algo Lab iteration 19', '## Verdict', 'Breakout passes', '| B20-time10 |', '₹900', '✓ t 2.5+', '– untouched', '2024-01 ₹1,200', 'Survivorship']) assert.ok(md.includes(s), s);
+  for (const s of ['# Algo Lab iteration 19', 'Breakout passes', '| B20-time10 |', '₹900', '✓ t 2.5+', '– untouched', '2024-01 ₹1,200', 'Survivorship', '## Intraday', 'Neither entry fix beats Algo Live', '| N955 |', 'control', '2026-07 8.0R', 'Did not finish: ₹250–1000', '## Swing verdict']) assert.ok(md.includes(s), s);
   assert.ok(!md.includes('moments'), 'no intraday wording');
 });

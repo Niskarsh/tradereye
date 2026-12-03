@@ -27,6 +27,8 @@ async function main() {
   console.log(`::add-mask::${token}`);
   const want = process.env.DHAN_CLIENT_ID?.trim();
   if (want && clientIdFromToken(token) !== want) throw new Error('The Dhan token belongs to a different Dhan account than DHAN_CLIENT_ID.');
+  // the intraday part's two dataset jobs (scripts/ml-iter18-grid.ts) each read their own copy, and overwrite it on reading
+  if (process.env.HANDOFF_BANDS === 'true') for (const b of ['narrow', 'wide']) await putJson(store, pendingKey(`${runId}-${b}`), { token, at: Date.now() });
   const prev = await getJson<RunStatus>(store, I19_STATUS_KEY);
   const startedAt = prev?.runId === runId ? prev.startedAt : Date.now();
   const r = await runIter19Data(runId, startedAt, {

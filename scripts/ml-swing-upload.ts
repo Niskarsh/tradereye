@@ -27,15 +27,22 @@ async function main() {
     await finish(runId, 'failed', `The run did not finish: ${why} (see the GitHub run log). Nothing was filed; candles fetched so far are saved, so pressing Run again carries on.`);
     process.exit(1);
   }
-  const ml = JSON.parse(readFileSync(file, 'utf8')) as MlResult & { iter19?: { verdict?: { message?: string } } };
+  const ml = JSON.parse(readFileSync(file, 'utf8')) as MlResult & { iter19?: { verdict?: { message?: string }; intraday?: { verdict?: { message?: string } }; intradayMissing?: string } };
   // the Python step does not know the run: add who / when / which code
   Object.assign(ml, { runId, createdAt: Date.now(), code: process.env.GITHUB_SHA ?? null });
+  // the intraday part (scripts/ml_iter19_intraday.py merge), when it finished
+  const intra = `${dir}/i19i.json`;
+  if (ml.iter19) {
+    if (existsSync(intra)) ml.iter19.intraday = JSON.parse(readFileSync(intra, 'utf8'));
+    else ml.iter19.intradayMissing = process.env.INTRADAY === 'cancelled' ? 'cancelled (time limit?)' : 'did not finish (see the GitHub run log)';
+  }
   await putJson(store, mlIterKey(ml.iteration, runId), ml);
   const ledger = (await getJson<LedgerEntry[]>(store, ML_LEDGER_KEY)) ?? [];
   if (!ledger.some((e) => e.runId === runId)) {
     ledger.push(ledgerEntry(ml));
     await putJson(store, ML_LEDGER_KEY, ledger.sort((a, b) => a.iteration - b.iteration || a.createdAt - b.createdAt));
   }
-  await finish(runId, 'done', `Iteration ${ml.iteration}: ${ml.iter19?.verdict?.message ?? 'filed'}`);
+  const intraMsg = ml.iter19?.intraday?.verdict?.message ?? `the intraday part ${ml.iter19?.intradayMissing ?? 'is missing'}`;
+  await finish(runId, 'done', `Iteration ${ml.iteration}: swing: ${ml.iter19?.verdict?.message ?? 'filed'} Intraday: ${intraMsg}`);
 }
 main().catch((e) => { console.error(e); process.exit(1); });

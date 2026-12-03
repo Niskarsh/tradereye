@@ -68,6 +68,12 @@ export interface ExportIter19 {
   verdict: { message: string; outcome: string; pick: string | null };
   modes: Record<string, string>; data: Record<string, unknown>; assumptions: string[]; periods: Record<string, string>;
   details?: Record<string, { byMonth?: Record<string, number>; latest?: (string | number)[][] }>;
+  intraday?: {
+    table: { id: string; name: string; dev: I19P; exam: I19P; shadow: I19P; untouched: I19P; draws: Record<string, { dev: number; exam: number }>; months?: { month: string; n: number; sumR: number }[] }[];
+    versions: { id: string; name: string; checks: { label: string; ok: boolean }[]; pass: boolean }[];
+    verdict: { message: string; outcome: string; pick: string | null }; control: string; missingBands: string[];
+  };
+  intradayMissing?: string;
 }
 export interface ExportMl {
   iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; runId: string; code?: string | null; createdAt: number; changes?: string[];
@@ -173,8 +179,20 @@ function iter19Md(raw: ExportMl, it: ExportIter19): string {
     `# Algo Lab iteration ${raw.iteration} — run ${raw.runId}`,
     `- Run: ${when} UTC · code ${raw.code ?? '–'}\n- Data: ${raw.period ? `${raw.period.from} to ${raw.period.to}` : '–'} · daily candles · periods: untouched ${it.periods.untouched}, decide ${it.periods.decide}, exam ${it.periods.exam}, shadow ${it.periods.shadow}\n- Data notes: ${JSON.stringify(it.data)}`,
     '## What changed\n' + (raw.changes ?? []).map((c) => `- ${c}`).join('\n'),
-    `## Verdict (rule fixed before the run)\n**${it.verdict.outcome}**: ${it.verdict.message}`,
-    `## Every version (decide months, after costs, ${it.modes.cash ?? ''})\n` + table(
+    it.intraday
+      ? `## Intraday: entry fixes for Algo Live (judged on exam + untouched months and the draws only)\n**${it.intraday.verdict.outcome}**: ${it.intraday.verdict.message}${it.intraday.missingBands.length ? `\n\nDid not finish: ${it.intraday.missingBands.join(', ')}` : ''}\n\n`
+        + table(['id', 'Version', 'Exam R', 'Exam trades', 'Exam R/trade', 'Untouched', 'Shadow', 'Draws (exam R/trade)', 'Decide (seen)', 'Rule'],
+          it.intraday.table.map((x) => {
+            const v = it.intraday!.versions.find((y) => y.id === x.id);
+            return [x.id, x.name, f(x.exam.sumR ?? 0, 1), x.exam.n, r(x.exam.netR), x.untouched.n ? `${r(x.untouched.netR)} (t ${f(x.untouched.t, 1)}, ${x.untouched.n})` : '–',
+              x.shadow.n ? `${r(x.shadow.netR)} (${x.shadow.n})` : '–', Object.entries(x.draws).map(([k, d]) => `${k} ${r(d.exam)}`).join(', '), `${r(x.dev.netR)} (t ${f(x.dev.t, 1)}, ${x.dev.n})`,
+              x.id === it.intraday!.control ? 'control' : v?.pass ? 'PASS' : 'fail'];
+          }))
+        + '\n\n' + it.intraday.versions.map((x) => `- **${x.id}**: ${x.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}`).join('\n')
+        + '\n\n' + it.intraday.table.map((x) => `- ${x.id} by month: ${(x.months ?? []).filter((m) => m.n).map((m) => `${m.month} ${f(m.sumR, 1)}R`).join(' · ')}`).join('\n')
+      : `## Intraday\nThe intraday part ${it.intradayMissing ?? 'is missing'}.`,
+    `## Swing verdict (rule fixed before the run)\n**${it.verdict.outcome}**: ${it.verdict.message}`,
+    `## Swing: every version (decide months, after costs, ${it.modes.cash ?? ''})\n` + table(
       ['id', 'Trades', 'R/trade', 't', 'vs random', '₹/month', '₹/month MTF', '₹/month at ₹25L', 'Worst drop', 'Sharpe (Nifty)', 'Exam', 'Before 2018', 'Shadow', 'Corr. Algo Live', 'Stable', 'Trades/mo', 'Hold days', 'Rule'],
       it.table.map((x) => [x.id, x.dev.n, r(x.dev.netR), f(x.dev.t, 1), r(x.vsRandom), inr(x.money.cash?.inrMonth), inr(x.money.mtf?.inrMonth), inr(x.money.scale?.inrMonth),
         pct(x.money.cash?.maxDDPct ?? 0), `${f(x.money.cash?.sharpe, 2)} (${f(x.indexSharpe, 2)})`, x.exam.n ? `${f(x.exam.sumR ?? 0, 1)}R (${x.exam.n})` : '–',
