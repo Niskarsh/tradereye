@@ -47,8 +47,21 @@ export interface ExportIter17 {
   data?: { sectors?: { ok: boolean; source?: string; indices?: string[]; missingIndustries?: string[]; stockDaysWithSector?: number; stockDays?: number; error?: string }; results?: { ok: boolean; meetings?: number; stocks?: number; flaggedStockDays?: number; error?: string } };
   structureFacts?: Record<string, { inTop15: { label: string; share: number }[] }>;
 }
+/** (iteration 18) scripts/ml_iter18_exits.py's block; only what is printed here */
+interface I18Row { id: string; arm: string; kind: string; name: string; dev: I17P & { sumR?: number }; exam: I17P; shadow?: I17P; untouched: I17P | null; gain: number; pairedT: number; examSumR: number; perMonthR: number; draws: Record<string, { n: number; netR: number; t: number }> }
+interface I18Action { action: string; name: string; n: number; sumR: number; saved: number; savedN: number; cut: number; cutN: number; wouldWin: number; wouldLose: number }
+export interface ExportIter18 {
+  table: I18Row[];
+  verdict: { message: string; outcome: string; pick: string | null; versions: { id: string; name: string; gain: number; checks: { label: string; ok: boolean }[]; pass: boolean }[]; volumePrice: Record<string, { gap: number; credit: boolean }> };
+  exits?: Record<string, { trades: number; acted: number; byAction: I18Action[]; byLook: { look: string; n: number; sumR: number }[]; byHalf?: { half: string; trades: number; acted: number; gain: number; right: number; wrong: number }[] }>;
+  missingBands?: string[];
+  bars?: Record<string, { month: string; bar: number | null }[]>;
+  lean?: Record<string, { vpShare: number; top: { f: string; label: string; share: number; vp: boolean }[] } | null>;
+  settings?: { trainMonths: number; minTrainMonths: number; barMonths: number; bars: number[]; maxLooks: number };
+  looks?: number;
+}
 export interface ExportMl {
-  iteration: number; iter17?: ExportIter17; runId: string; code?: string | null; createdAt: number; changes?: string[];
+  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; runId: string; code?: string | null; createdAt: number; changes?: string[];
   period?: { from: string; to: string }; examFrom?: string; rows?: number; stocks?: number; days?: number; narrowStocks?: number;
   setup?: { maxPerDay?: number; maxPerSide?: number; riskInr?: number; trainMonths?: number; valMonths?: number };
   best?: string; locked?: string; strategies: Strat[];
@@ -115,6 +128,34 @@ function iter17Md(it: ExportIter17): string {
   return parts.join('\n\n');
 }
 
+/** iteration 18: every entry / exit version against holding as now, the rule, what the exits did, what they leaned on */
+function iter18Md(it: ExportIter18): string {
+  const v = it.verdict;
+  const parts: string[] = [`## Verdict (rule fixed before the run)\n**${v.outcome}**: ${v.message}${it.missingBands?.length ? `\n\nDid not finish: ${it.missingBands.join(', ')}` : ''}`];
+  parts.push('## Every version (decide months, realistic fills, after costs at ₹300 risk)\nids: A / T / N = every stock / wider-range half / narrower-range half; 340 / 1000 = the ₹250–340 / ₹250–1000 band; S = held to stop / target / 15:15 as now · X = dynamic exits · X0 = dynamic exits without the volume-price facts · R = random exits at X\'s rate (placebo)\n\n' + table(
+    ['id', 'Version', 'Trades', 'R/trade', 't', 'vs holding', 'paired t', 'R/month', 'Months green', 'Exam', 'Exam R', 'Untouched', 'Draws', 'Shadow'],
+    it.table.map((x) => [x.id, x.name, x.dev.n, r(x.dev.netR), f(x.dev.t, 1), x.kind === 'S' ? '–' : r(x.gain), x.kind === 'S' ? '–' : f(x.pairedT, 1), f(x.perMonthR, 2), green(x.dev),
+      examText(x.exam), f(x.examSumR, 1), x.untouched?.n ? `${r(x.untouched.netR)} (t ${f(x.untouched.t, 1)}, ${x.untouched.n})` : '–',
+      Object.entries(x.draws).map(([k, d]) => `${k} ${r(d.netR)}`).join(', '), x.shadow?.n ? `${r(x.shadow.netR)} (${x.shadow.n})` : '–']),
+  ));
+  parts.push('## The rule, version by version\n' + v.versions.map((x) => `- **${x.id}** (${r(x.gain)} vs holding, ${x.pass ? 'PASS' : 'fail'}): ${x.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}`).join('\n')
+    + '\n' + Object.entries(v.volumePrice ?? {}).map(([arm, x]) => `- Volume-price on ${arm}: X − X0 = ${r(x.gap)} · ${x.credit ? 'credited' : 'not credited'}`).join('\n'));
+  for (const [k, e] of Object.entries(it.exits ?? {})) {
+    parts.push(`## What the exits did: ${k} (decide months, ${e.acted} of ${e.trades} trades acted)\nsaved = R gained on trades where acting beat holding · cut = R lost where holding would have done better · would win / lose = how holding would have ended\n\n`
+      + table(['Action', 'Trades', 'Net R', 'Saved', 'Saved (n)', 'Cut', 'Cut (n)', 'Would win', 'Would lose'],
+        e.byAction.map((a) => [a.name, a.n, f(a.sumR, 1), f(a.saved, 1), a.savedN, f(a.cut, 1), a.cutN, a.wouldWin, a.wouldLose]))
+      + '\n\n' + table(['When it acted', 'Trades', 'Net R'], e.byLook.map((b) => [b.look, b.n, f(b.sumR, 1)]))
+      + (e.byHalf?.length ? '\n\nLearning, half-year by half-year (all trades of that half):\n\n' + table(['Half', 'Trades', 'Acted', 'Gain a trade vs holding', 'Right calls', 'Wrong calls'], e.byHalf.map((h) => [h.half, h.trades, h.acted, r(h.gain), h.right, h.wrong])) : ''));
+  }
+  for (const [k, l] of Object.entries(it.lean ?? {})) {
+    if (!l) continue;
+    parts.push(`## What the ${k} exit models leaned on (share of split gain; volume-price ${pct(l.vpShare)})\n` + table(['Fact', 'Share', 'Volume-price'], l.top.map((x) => [x.label, pct(x.share), x.vp ? 'yes' : ''])));
+  }
+  for (const [k, b] of Object.entries(it.bars ?? {})) parts.push(`## Bar to act, month by month: ${k}\n` + b.map((x) => `${x.month} ${x.bar == null ? 'never' : f(x.bar, 2)}`).join(' · '));
+  if (it.settings) parts.push(`## Settings\nExit models learn from up to ${it.settings.trainMonths} months before (act from ${it.settings.minTrainMonths}), ${it.settings.maxLooks.toLocaleString('en-IN')} looks per model; the bar is set on the version's own trades of the ${it.settings.barMonths} months before, from ${it.settings.bars.join(' / ')}R${it.looks ? `; ${it.looks.toLocaleString('en-IN')} looks in the dataset` : ''}.`);
+  return parts.join('\n\n');
+}
+
 export function mlToMarkdown(raw: ExportMl): string {
   const ml = relabelSized(raw); // sized versions: money and labels at their own size (lib/ml/sized.ts)
   const out: string[] = [];
@@ -131,6 +172,7 @@ export function mlToMarkdown(raw: ExportMl): string {
   ].join('\n'));
   if (ml.changes?.length) out.push('## What changed\n' + ml.changes.map((c) => `- ${c}`).join('\n'));
   if (ml.iter17) out.push(iter17Md(ml.iter17));
+  if (ml.iter18) out.push(iter18Md(ml.iter18));
 
   const w = ml.wide;
   if (w) {

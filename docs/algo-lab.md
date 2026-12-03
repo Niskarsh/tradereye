@@ -181,3 +181,32 @@ written.
      placebo is clean; the most rupees a month wins, else iteration 15's pick stays. The stand-aside is dropped for the pick
      only if its `_ns` twin made money (R) on the decide months the pick stood aside and the twin's exam is profitable.
 
+18. **Dynamic exits, and does volume-price help?** (its own workflow `Algo Lab iteration 18` and Run button; research only)
+   Iteration 10 sets a stop and a target at entry and never looks again. Here the entries are iteration 10's, unchanged, and
+   the exits may change:
+   - **Looks** (`lib/ml/iter18.ts`): at the close of each of the trade's own 10-min candles (counted from its entry, on
+     1-minute candles), until it closes or 15:15 (as iteration 10). At each look one of three actions may be taken, once: exit at market; stop
+     to break-even after costs (only when price is past it); trail the stop 1 tick above each new 10-min candle's high
+     (never up). Every action's result is computed from the 1-minute candles with Algo Live's realistic fills and charges
+     (`simFrom`; from the entry with the first stop it is F's own trade, tested).
+   - **Facts at a look:** the trade's state (minutes in, worst / best / now in R, share of the way to the target, last
+     candle's range and wicks, day's high, new high and rejection, day's range used, the Nifty since entry and over the last
+     candle) and the volume-price facts (`I18_VP_KEYS`): relative volume for that time of day, effort vs result (range ÷
+     relative volume), climax (biggest 1-min volume ÷ today's usual), volume on down vs up minutes since entry and in the
+     last candle, dry-up (last candle's volume ÷ the trade's first), buying vs selling pressure (close location × volume),
+     price vs VWAP and VWAP's slope, price vs today's heaviest-volume price. No look-ahead (tested).
+   - **Exit models** (`scripts/ml_iter18_exits.py`): per action, what acting adds over holding; trained each month on up to
+     24 months of looks of every F moment before it (never the month itself, never the untouched months; at least 6 months);
+     a trade acts at its first look where the best predicted gain clears the bar; the bar (0 to 0.3R, or never) is the one
+     that made the most on that version's own trades of the 6 months before.
+   - **Versions:** two price bands, ₹250–340 (iteration 10 itself) and ₹250–1000 (iteration 12's universe, F as live with
+     liquidity and slippage scaled to the price, morning rows only); in each, entries A (every stock), T (wider-range half:
+     usual daily range at or above the median of all stocks at that minute) and N (narrower-range half) × exits S (held as
+     now), X (every fact), X0 (no volume-price facts), R (random exits at X's rate, with X's actions: the placebo). Entries
+     trained 5 times (draws); the untouched months use exit models from the decide months before the exam.
+   - **Learning curve:** for each X version, what acting added over holding and how many calls were right / wrong, half-year
+     by half-year, so it shows whether the monthly retraining gets better with more history.
+   - **Rule fixed before the run:** an exit version passes if it adds +0.03R a trade over holding on the decide months with
+     paired t 2+, is profitable on the exam and not worse than holding there, is not worse on the untouched months, beats
+     holding in 4 of 5 draws and beats its random twin by +0.03R. Volume-price earns credit only if X passes and beats X0 by
+     +0.02R. The page shows what each action saved and what it cut from winners, and what the exit models leaned on.
