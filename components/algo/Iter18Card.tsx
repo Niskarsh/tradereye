@@ -5,7 +5,7 @@ import { Card, rr } from '@/components/setups/parts';
 /** Iteration 18's result block (scripts/ml_iter18_exits.py `iter18`) */
 interface P { n: number; netR: number; t: number; sumR?: number; monthsGreen?: number; monthsTraded?: number; pass?: boolean | null }
 interface Row {
-  id: string; arm: string; kind: 'S' | 'X' | 'X0' | 'R'; name: string; dev: P; exam: P; shadow?: P; untouched: P | null;
+  id: string; arm: string; band: string; bandName: string; entry: string; entryName: string; kind: 'S' | 'X' | 'X0' | 'R'; name: string; dev: P; exam: P; shadow?: P; untouched: P | null;
   gain: number; pairedT: number; examSumR: number; perMonthR: number; draws: Record<string, { n: number; netR: number; t: number }>;
 }
 interface Action { action: string; name: string; n: number; sumR: number; saved: number; savedN: number; cut: number; cutN: number; wouldWin: number; wouldLose: number }
@@ -16,9 +16,11 @@ export interface Iter18 {
     versions: { id: string; arm: string; kind: string; name: string; gain: number; checks: { label: string; ok: boolean }[]; pass: boolean }[];
     volumePrice: Record<string, { gap: number; credit: boolean }>;
   };
-  exits: Record<string, { trades: number; acted: number; byAction: Action[]; byLook: { look: string; n: number; sumR: number }[] }>;
+  exits: Record<string, { trades: number; acted: number; byAction: Action[]; byLook: { look: string; n: number; sumR: number }[]; byHalf?: { half: string; trades: number; acted: number; gain: number; right: number; wrong: number }[] }>;
   lean: Record<string, { vpShare: number; top: { f: string; label: string; share: number; vp: boolean }[] } | null>;
   bars?: Record<string, { month: string; bar: number | null }[]>;
+  bands?: { band: string; name: string; looks: number }[];
+  missingBands?: string[];
 }
 
 const TH = 'px-2 py-1.5 text-right';
@@ -32,13 +34,15 @@ export function Iter18Card({ it, onPick }: { it: Iter18; onPick?: (id: string) =
   const v = it.verdict;
   const yes = (ok: boolean) => (ok ? '✓' : '✗');
   const arms = [...new Set(it.table.map((r) => r.arm))];
+  const armName = (arm: string) => { const r0 = it.table.find((r) => r.arm === arm); return r0 ? `${r0.bandName} · ${r0.entryName}` : arm; };
   return (
     <>
-      <Card title="Iteration 18: do dynamic exits beat a fixed stop and target?" sub="Iteration 10's entries; every 10 minutes in a trade the exit model may exit, move to break-even or trail the stop. Decide months, Algo Live's realistic fills, after costs at ₹300 risk. Algo Live is not affected by this run.">
+      <Card title="Iteration 18: do dynamic exits beat a fixed stop and target?" sub="F's entries (iteration 10's recipe) on two price bands; every 10 minutes in a trade the exit model may exit, move to break-even or trail the stop. Decide months, Algo Live's realistic fills, after costs at ₹300 risk. Algo Live is not affected by this run.">
         <p className={`text-sm font-bold ${v.outcome === 'better' ? 'text-data-green' : 'text-data-red-text'}`}>{v.message}</p>
+        {!!it.missingBands?.length && <p className="text-xs text-data-red-text">Did not finish: {it.missingBands.join(', ')} (see the GitHub run log).</p>}
         {arms.map((arm) => (
           <div key={arm} className="mt-2 overflow-x-auto">
-            <p className="text-[11px] font-black text-ink-1">{arm === 'A' ? 'A. Iteration 10\'s stocks' : 'W. The wider-range half of them'}</p>
+            <p className="text-[11px] font-black text-ink-1">{armName(arm)}</p>
             <table className="w-full min-w-[820px] text-xs"><thead><tr className={HEAD}>
               <th className="px-2 py-1.5 text-left">Exits</th><th className={TH}>Trades</th><th className={TH}>R / trade</th><th className={TH}>vs holding</th><th className={TH}>Paired t</th>
               <th className={TH}>R / month</th><th className={TH}>Months green</th><th className={TH}>Exam</th><th className={TH}>Untouched</th><th className={TH}>5 draws</th>
@@ -74,7 +78,7 @@ export function Iter18Card({ it, onPick }: { it: Iter18; onPick?: (id: string) =
             </p>
           ))}
           {Object.entries(v.volumePrice).map(([arm, x]) => (
-            <p key={arm} className="text-xs text-ink-2"><b>Does volume-price help ({arm})?</b> With it minus without it: {rr(x.gap)} a trade · {x.credit ? 'yes, credited' : 'not proven'}.</p>
+            <p key={arm} className="text-xs text-ink-2"><b>Does volume-price help ({armName(arm)})?</b> With it minus without it: {rr(x.gap)} a trade · {x.credit ? 'yes, credited' : 'not proven'}.</p>
           ))}
         </div>
       </Card>
@@ -97,18 +101,19 @@ export function Iter18Card({ it, onPick }: { it: Iter18; onPick?: (id: string) =
                 ))}
               </tbody></table>
               <p className="mt-1 font-mono text-[11px] text-ink-2">When: {e.byLook.filter((b) => b.n).map((b) => `${b.look} ${b.n} (${fx(b.sumR)}R)`).join(' · ') || 'never acted'}</p>
+              {!!e.byHalf?.length && <p className="font-mono text-[11px] text-ink-2">Learning, half-year by half-year (gain a trade · right / wrong calls): {e.byHalf.map((h) => `${h.half} ${rr(h.gain)} · ${h.right}/${h.wrong}`).join('  |  ')}</p>}
             </div>
           ))}
         </Card>
       )}
 
-      {it.lean.X && (
-        <Card title="What the exit model leans on" sub={`Share of the exit models' split gain over the run. Volume-price facts: ${Math.round(it.lean.X.vpShare * 100)}% of it.`}>
+      {Object.entries(it.lean).filter(([k, l]) => /^X\d/.test(k) && !k.startsWith('X0') && l).map(([k, l]) => (
+        <Card key={k} title={`What the exit model leans on (${k.endsWith('1000') ? '₹250–1000' : '₹250–340'})`} sub={`Share of the exit models' split gain over the run. Volume-price facts: ${Math.round(l!.vpShare * 100)}% of it.`}>
           <ul className="space-y-0.5 text-xs text-ink-2">
-            {it.lean.X.top.map((x) => <li key={x.f}><span className="font-mono">{Math.round(x.share * 100)}%</span> {x.label}{x.vp && <span className="ml-1 text-[10px] font-black text-brand-accent">VOLUME</span>}</li>)}
+            {l!.top.map((x) => <li key={x.f}><span className="font-mono">{Math.round(x.share * 100)}%</span> {x.label}{x.vp && <span className="ml-1 text-[10px] font-black text-brand-accent">VOLUME</span>}</li>)}
           </ul>
         </Card>
-      )}
+      ))}
     </>
   );
 }

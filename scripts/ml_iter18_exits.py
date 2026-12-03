@@ -1,7 +1,9 @@
 """
 Algo Lab iteration 18, step 3: dynamic exits on iteration 10's trades, the rule fixed before the run, one result file.
 
-    python scripts/ml_iter18_exits.py <dir>     reads <dir>/i18-<shard>.json, grid.*, steps.*     writes <dir>/i18.json
+    python scripts/ml_iter18_exits.py <dir> <narrow | wide>   reads <dir>/i18-<band>-<shard>.json, grid.*, steps.*
+                                                             writes <dir>/i18-part-<band>.json
+    python scripts/ml_iter18_exits.py <dir> merge             reads <dir>/i18-part-*.json, writes <dir>/i18.json (the rule)
 
 Every trade F takes is looked at the close of each of its 10-min candles (lib/ml/iter18.ts wrote, for every moment F could
 trade, one record per look: the facts then, and what exiting / break-even / trailing from that look would have made). Here:
@@ -26,9 +28,11 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 sys.path.insert(0, os.path.dirname(__file__))
 import ml_walkforward as ml  # noqa: E402
 import ml_iter17_layers as lay  # noqa: E402
-from ml_iter18 import ITERATION, CHANGES  # noqa: E402
+from ml_iter18 import ITERATION, CHANGES, BANDS  # noqa: E402
 
-ARMS = ['A', 'W']
+ENTRIES = ['A', 'T', 'N']
+BAND_CODE = {'narrow': '340', 'wide': '1000'}
+ENTRY_NAMES = {'A': 'every stock', 'T': 'wider-range half', 'N': 'narrower-range half'}
 KINDS = ['S', 'X', 'X0', 'R']  # held as now, dynamic exits, without the volume-price facts, random exits
 ACTIONS = ['x', 'be', 'tr']
 ACTION_NAMES = {'x': 'Exit at market', 'be': 'Stop to break-even after costs', 'tr': 'Trail the stop above each candle'}
@@ -40,10 +44,11 @@ BARS = [0.0, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3]
 MAX_LOOKS = 300_000   # training looks per model (a random sample)
 RULE = {'beat': 0.03, 't': 2.0, 'draws': 4, 'random': 0.03, 'vp': 0.02}
 EXTRA = ['adrPct']    # facts taken from the entry moment's row
-NAMES = {
-    'A_S': 'A. Iteration 10, held as now', 'A_X': 'A + dynamic exits', 'A_X0': 'A + dynamic exits without volume-price', 'A_R': 'A + random exits (placebo)',
-    'W_S': 'W. Wider-range half, held as now', 'W_X': 'W + dynamic exits', 'W_X0': 'W + dynamic exits without volume-price', 'W_R': 'W + random exits (placebo)',
-}
+KIND_NAMES = {'S': 'held as now', 'X': 'dynamic exits', 'X0': 'dynamic exits without volume-price', 'R': 'random exits (placebo)'}
+
+
+def arm_name(band, entry):
+    return f'{BANDS[band]} · {ENTRY_NAMES[entry]}'
 
 
 def log(*a):
@@ -64,15 +69,18 @@ class Looks:
         head = json.load(open(os.path.join(d, 'grid.json')))
         sh = json.load(open(os.path.join(d, 'steps.json')))
         self.cols = sh['cols']
-        a = np.fromfile(os.path.join(d, 'steps.bin'), dtype=np.float32)
+        a = np.memmap(os.path.join(d, 'steps.bin'), dtype=np.float32, mode='r')
         if a.size % sh['width']:
             raise SystemExit('steps.bin is not a whole number of records')
         a = a.reshape(-1, sh['width'])
-        order = np.lexsort((a[:, 1], a[:, 0]))
-        self.a = a[order]
-        del a
-        self.row = self.a[:, 0].astype(np.int64)
-        self.j = self.a[:, 1].astype(np.int32)
+        row, j = np.asarray(a[:, 0]).astype(np.int64), np.asarray(a[:, 1]).astype(np.int32)
+        # the dataset job writes them in (row, look) order; sort only if not (that costs a copy in memory)
+        if len(row) > 1 and not np.all((np.diff(row) > 0) | ((np.diff(row) == 0) & (np.diff(j) == 1))):
+            order = np.lexsort((j, row))
+            a, row, j = np.asarray(a)[order], row[order], j[order]
+        self.a, self.row, self.j = a, row, j
+        # the columns read again and again, in memory; the facts stay on disk until a model needs them
+        self._cols = {c: np.asarray(a[:, self.cols.index(c)]) for c in ('net0', 'x', 'be', 'tr')}
         raw = np.memmap(os.path.join(d, 'grid.bin'), dtype=np.float32, mode='r').reshape(-1, head['width'])
         gc = head['cols']
         self.dates = np.array(head['dates'])
@@ -84,11 +92,11 @@ class Looks:
         days = self.dates[g['date'].astype(int)]
         self.key = pd.Series(f_rows, index=pd.MultiIndex.from_arrays([days, self.symbols[g['sym'].astype(int)], slot[f_rows]]))
         self.row_extra = {c: pd.Series(g[c], index=f_rows) for c in EXTRA}
-        month_of = pd.Series(np.array([x[:7] for x in days]), index=f_rows)
-        self.month = month_of.reindex(self.row).values
-        if pd.isna(self.month).any():
+        month_of = pd.Series(np.array([mc(x[:7]) for x in days], dtype=np.int32), index=f_rows)
+        mo = month_of.reindex(self.row).values
+        if pd.isna(mo).any():
             raise SystemExit('look records point at rows F cannot trade')
-        self.month = self.month.astype(str)
+        self.month = mo.astype(np.int32)  # month codes (mc): a string per look would not fit in memory on the wide band
         self.extra = {c: self.row_extra[c].reindex(self.row).values for c in EXTRA}
         b = np.flatnonzero(np.r_[True, self.row[1:] != self.row[:-1]])
         e = np.r_[b[1:], len(self.row)]
@@ -99,10 +107,23 @@ class Looks:
     def c(self, name):
         if name in EXTRA:
             return self.extra[name]
-        return self.a[:, self.cols.index(name)]
+        if name in self._cols:
+            return self._cols[name]
+        return np.asarray(self.a[:, self.cols.index(name)])
 
     def X(self, idx, facts):
-        return np.column_stack([self.c(f)[idx].astype(np.float32) for f in facts])
+        idx = np.asarray(idx)
+        block = np.asarray(self.a[idx])  # the rows asked for, every column
+        return np.column_stack([self.extra[f][idx].astype(np.float32) if f in EXTRA else block[:, self.cols.index(f)] for f in facts])
+
+
+def mc(month):
+    """'2024-03' -> a month code that sorts like the month"""
+    return int(month[:4]) * 12 + int(month[5:7]) - 1
+
+
+def month_str(code):
+    return f'{code // 12}-{code % 12 + 1:02d}'
 
 
 def fact_sets(lk, vp_keys):
@@ -117,21 +138,22 @@ def oos_predictions(lk, need, months_all, exam_from, facts, seed, gain_acc):
     """predicted gain of each action over holding, for the looks in `need` (bool mask), each from models that never saw its
     month. Untouched months: models from the decide months before the exam."""
     P = np.full((3, len(lk.row)), np.nan, dtype=np.float32)
-    y = {a: (lk.c(a).astype(np.float64) - lk.c('net0')).clip(-3, 3) for a in ACTIONS}
+    net0 = lk.c('net0')
     ok_be = np.isfinite(lk.c('be'))
-    decide_ok = lk.month >= ml.DECIDE_FROM
+    decide_ok = lk.month >= mc(ml.DECIDE_FROM)
     rng = np.random.default_rng(seed)
     col_ix = np.arange(len(facts))
 
     def fit_for(train_months, test_mask, s):
-        tm = np.isin(lk.month, train_months) & decide_ok
+        tm = np.isin(lk.month, [mc(x) for x in train_months]) & decide_ok
         for i, a in enumerate(ACTIONS):
             idx = np.flatnonzero(tm & (ok_be if a == 'be' else True))
             if len(idx) < 2000:
                 continue
             if len(idx) > MAX_LOOKS:
                 idx = np.sort(rng.choice(idx, MAX_LOOKS, replace=False))
-            m_ = exit_model(s + i).fit(lk.X(idx, facts), y[a][idx])
+            y = (lk.c(a)[idx].astype(np.float64) - net0[idx]).clip(-3, 3)
+            m_ = exit_model(s + i).fit(lk.X(idx, facts), y)
             ml.add_gain(gain_acc, [m_], col_ix)
             ti = np.flatnonzero(test_mask)
             if len(ti):
@@ -140,14 +162,14 @@ def oos_predictions(lk, need, months_all, exam_from, facts, seed, gain_acc):
 
     decide_months = [m for m in months_all if m >= ml.DECIDE_FROM]
     for k, m in enumerate(decide_months):
-        test = need & (lk.month == m)
+        test = need & (lk.month == mc(m))
         if not test.any():
             continue
         train = [x for x in decide_months[:k]][-TRAIN_MONTHS:]
         if len(train) < MIN_TRAIN_MONTHS:
             continue
         fit_for(train, test, seed + 31 * k)
-    held = need & (lk.month < ml.DECIDE_FROM)
+    held = need & (lk.month < mc(ml.DECIDE_FROM))
     if held.any():
         pre = [x for x in decide_months if x < exam_from][-TRAIN_MONTHS:]
         if len(pre) >= MIN_TRAIN_MONTHS:
@@ -292,6 +314,15 @@ def exit_report(t, res, act, at, dev):
     for lo, hi, name in ((1, 1, '10 min'), (2, 3, '20-30 min'), (4, 6, '40-60 min'), (7, 12, '70-120 min'), (13, 99, 'after 2 hours')):
         m = dev & (act != '') & (at >= lo) & (at <= hi)
         out['byLook'].append({'look': name, 'n': int(m.sum()), 'sumR': round(float(diff[m].sum()), 2)})
+    # is it learning? what acting added over holding, half-year by half-year (the models retrain every month)
+    half = t['month'].map(lambda m: f'{m[:4]} H{1 if int(m[5:7]) <= 6 else 2}').values
+    out['byHalf'] = []
+    for h in sorted(set(half)):
+        m = half == h
+        a_ = m & (act != '')
+        d = diff[a_]
+        out['byHalf'].append({'half': h, 'trades': int(m.sum()), 'acted': int(a_.sum()), 'gain': round(float(diff[m].mean()), 3) if m.any() else 0,
+                              'right': int((d > 0).sum()), 'wrong': int((d < 0).sum())})
     return out
 
 
@@ -306,14 +337,14 @@ def shares(gain, facts, labels, vp):
 
 # ---- the run ----------------------------------------------------------------------------------------------------------
 
-def load_shards(d):
+def load_shards(d, band):
     shards = {}
     for f in sorted(os.listdir(d)):
-        m = re.match(r'^i18-(main|seed\d+)\.json$', f)
+        m = re.match(rf'^i18-{band}-(main|seed\d+)\.json$', f)
         if m:
             shards[m.group(1)] = json.load(open(os.path.join(d, f)))
     if 'main' not in shards:
-        raise SystemExit('the main training draw is missing')
+        raise SystemExit(f'the main training draw of {band} is missing')
     return shards
 
 
@@ -338,15 +369,16 @@ def attach_rows(lk, t):
     return t
 
 
-def main(d):
-    shards = load_shards(d)
+def main(d, band):
+    shards = load_shards(d, band)
+    code = BAND_CODE[band]
     lk = Looks(d)
     labels, vp_keys = load_labels()
     sets = fact_sets(lk, vp_keys)
     main_r = shards['main']
     exam_from, shadow_from = main_r['examFrom'], main_r.get('shadowFrom', ml.SHADOW_FROM)
     draws = sorted(shards, key=lambda s: (s != 'main', s))
-    months_all = sorted(set(lk.month.tolist()))
+    months_all = [month_str(c) for c in np.unique(lk.month)]
 
     def strat(shard, sid):
         return next((s for s in shards[shard]['strategies'] if s['id'] == sid), None)
@@ -357,11 +389,11 @@ def main(d):
     # every trade of every version and draw (and the untouched ones), with its grid row
     trades = {}
     for shard in draws:
-        for arm in ARMS:
+        for arm in ENTRIES:
             st = strat(shard, arm)
             if st is not None:
                 trades[(arm, shard)] = attach_rows(lk, lay.trades_of(st))
-    held = {arm: attach_rows(lk, lay.trades_of(untouched(arm))) for arm in ARMS if untouched(arm) and untouched(arm).get('trades')}
+    held = {arm: attach_rows(lk, lay.trades_of(untouched(arm))) for arm in ENTRIES if untouched(arm) and untouched(arm).get('trades')}
     need_rows = np.unique(np.concatenate([t['row'].values for t in list(trades.values()) + list(held.values())] or [np.zeros(0, np.int64)]))
     need = np.isin(lk.row, need_rows)
     log('looks of traded moments', int(need.sum()))
@@ -373,10 +405,11 @@ def main(d):
         log('exit models done', k)
 
     table, strategies, reports, bars_log, per_draw = [], [], {}, {}, {}
-    for arm in ARMS:
+    for arm in ENTRIES:
         if (arm, 'main') not in trades:
             continue
         base = strat('main', arm)
+        akey = f'{arm}{code}'
         for shard in draws:
             t = trades.get((arm, shard))
             if t is None:
@@ -390,20 +423,21 @@ def main(d):
                 r, a_, j_, bars = walk_bars(lk, preds[k], t, se, months_all)
                 res[k] = (r, a_, j_)
                 if shard == 'main':
-                    bars_log[f'{arm}_{k}'] = bars
-                    reports[f'{arm}_{k}'] = exit_report(t, r, a_, j_, dev)
+                    bars_log[f'{akey}_{k}'] = bars
+                    reports[f'{akey}_{k}'] = exit_report(t, r, a_, j_, dev)
             res['R'] = (random_twin(lk, t, se, res['X'][0], res['X'][1], 4100 + draws.index(shard)), None, None)
             for k in KINDS:
                 r = res[k][0]
-                per_draw.setdefault(f'{arm}_{k}', {})[shard] = {'n': int(dev.sum()), 'netR': round(float(r[dev].mean()), 3) if dev.any() else 0,
+                per_draw.setdefault(f'{akey}_{k}', {})[shard] = {'n': int(dev.sum()), 'netR': round(float(r[dev].mean()), 3) if dev.any() else 0,
                                                                 't': ml.stats(r[dev])['t'], 'sumR': round(float(r[dev].sum()), 2)}
             if shard != 'main':
                 continue
             gross_shift = (t['gross'].astype(float) - t['net'].astype(float)).fillna(0).values
             for k in KINDS:
-                sid = f'{arm}_{k}'
+                sid = f'{akey}_{k}'
                 r = res[k][0]
-                s = lay.restat(base, t, r, base['months'], exam_from, shadow_from, sid, NAMES[sid], f'{base["desc"]} {NAMES[sid]}.', gross_shift)
+                name = f'{arm_name(band, arm)} · {KIND_NAMES[k]}'
+                s = lay.restat(base, t, r, base['months'], exam_from, shadow_from, sid, name, f'{base["desc"]} Exits: {KIND_NAMES[k]}.', gross_shift)
                 strategies.append(s)
                 un = None
                 if arm in held and len(held[arm]):
@@ -420,7 +454,7 @@ def main(d):
                     hm = sorted(set(ht['month']))
                     o, ms = lay.held_stats(ht, hr, hm)
                     un = {**o, 'months': ms}
-                table.append({'id': sid, 'arm': arm, 'kind': k, 'name': NAMES[sid], 'dev': s['dev'], 'exam': s['exam'], 'shadow': s['shadow'], 'untouched': un,
+                table.append({'id': sid, 'arm': akey, 'band': band, 'bandName': BANDS[band], 'entry': arm, 'entryName': ENTRY_NAMES[arm], 'kind': k, 'name': name, 'dev': s['dev'], 'exam': s['exam'], 'shadow': s['shadow'], 'untouched': un,
                               'gain': round(float((r - net0)[dev].mean()), 3) if dev.any() else 0, 'pairedT': paired((r - net0)[dev]),
                               'examSumR': round(float(r[exam].sum()), 2), 'perMonthR': round(s['dev']['sumR'] / max(1, s['dev'].get('monthsTotal') or 1), 2)})
                 log(sid, 'dev', s['dev']['netR'], 't', s['dev']['t'], 'n', s['dev']['n'], 'gain', table[-1]['gain'], 'paired t', table[-1]['pairedT'],
@@ -428,17 +462,39 @@ def main(d):
     for row in table:
         row['draws'] = per_draw.get(row['id'], {})
 
-    verdict = rule(table)
-    best = verdict['pick'] or 'A_S'
     lean = {k: shares(gains[k], sets[k], labels, set(vp_keys)) for k in sets}
+    head = {k: main_r[k] for k in ('v', 'runId', 'createdAt', 'code', 'period', 'examFrom', 'rows', 'stocks', 'days', 'setup', 'baselineTight',
+                                   'decideFrom', 'shadowFrom', 'factLabels') if k in main_r}
+    part = {'band': band, 'bandName': BANDS[band], 'head': head, 'table': table, 'strategies': strategies, 'exits': reports, 'bars': bars_log, 'lean': lean,
+            'noise': noise_of(per_draw.get(f'A{code}_S', {}), f'A{code}_S'), 'looks': int(len(lk.row))}
+    json.dump(part, open(os.path.join(d, f'i18-part-{band}.json'), 'w'))
+    log(band, 'done')
+
+
+def merge(d):
+    """both bands' parts -> one result for the page and the ledger, with the rule over every version"""
+    parts = []
+    for band in BANDS:
+        f = os.path.join(d, f'i18-part-{band}.json')
+        if os.path.exists(f):
+            parts.append(json.load(open(f)))
+    if not parts or parts[0]['band'] != 'narrow':
+        raise SystemExit('the ₹250-340 part is missing')
+    table = [r for p in parts for r in p['table']]
+    strategies = [s for p in parts for s in p['strategies']]
+    verdict = rule(table)
+    best = verdict['pick'] or 'A340_S'
+    main_p = parts[0]
     result = {
-        **{k: main_r[k] for k in ('v', 'runId', 'createdAt', 'code', 'period', 'examFrom', 'rows', 'stocks', 'days', 'setup', 'baselineTight',
-                                  'decideFrom', 'shadowFrom', 'factLabels') if k in main_r},
-        'iteration': ITERATION, 'changes': CHANGES, 'best': best, 'locked': 'A_S', 'overall': next(s for s in strategies if s['id'] == best)['overall'],
-        'untouched': [], 'volChoice': None, 'strategies': strategies, 'noise': noise_of(per_draw.get('A_S', {})),
-        'iter18': {'table': table, 'rule': RULE, 'verdict': verdict, 'exits': reports, 'bars': bars_log, 'lean': lean,
+        **main_p['head'],
+        'iteration': ITERATION, 'changes': CHANGES, 'best': best, 'locked': 'A340_S', 'overall': next(s for s in strategies if s['id'] == best)['overall'],
+        'untouched': [], 'volChoice': None, 'strategies': strategies, 'noise': main_p['noise'],
+        'iter18': {'table': table, 'rule': RULE, 'verdict': verdict, 'bands': [{'band': p['band'], 'name': p['bandName'], 'looks': p['looks']} for p in parts],
+                   'missingBands': [BANDS[b] for b in BANDS if b not in {p['band'] for p in parts}],
+                   'exits': {k: v for p in parts for k, v in p['exits'].items()}, 'bars': {k: v for p in parts for k, v in p['bars'].items()},
+                   'lean': {f"{k}{BAND_CODE[p['band']]}": v for p in parts for k, v in p['lean'].items()},
                    'actions': ACTION_NAMES, 'settings': {'trainMonths': TRAIN_MONTHS, 'minTrainMonths': MIN_TRAIN_MONTHS, 'barMonths': BAR_MONTHS, 'bars': BARS, 'maxLooks': MAX_LOOKS},
-                   'looks': int(len(lk.row))},
+                   'looks': sum(p['looks'] for p in parts)},
     }
     json.dump(result, open(os.path.join(d, 'i18.json'), 'w'))
     log('verdict', verdict['message'])
@@ -457,19 +513,20 @@ def load_labels():
     return labels, vp
 
 
-def noise_of(draws):
+def noise_of(draws, sid):
     ds = [{'draw': k, 'n': v['n'], 'netR': v['netR'], 't': v['t'], 'devNetR': v['netR'], 'devT': v['t'], 'devGreen': [0, 0]} for k, v in draws.items()]
     if len(ds) < 2:
         return None
     dv = [x['devNetR'] for x in ds]
-    return {'strategy': 'A_S', 'draws': ds, 'devMin': min(dv), 'devMax': max(dv), 'devMean': round(sum(dv) / len(dv), 3)}
+    return {'strategy': sid, 'draws': ds, 'devMin': min(dv), 'devMax': max(dv), 'devMean': round(sum(dv) / len(dv), 3)}
 
 
 def rule(table):
     """the rule fixed before the run (CHANGES in scripts/ml_iter18.py)"""
     by = {r['id']: r for r in table}
+    arms = list(dict.fromkeys(r['arm'] for r in table))
     versions = []
-    for arm in ARMS:
+    for arm in arms:
         s = by.get(f'{arm}_S')
         if s is None:
             continue
@@ -489,7 +546,7 @@ def rule(table):
             ]
             versions.append({'id': r['id'], 'arm': arm, 'kind': k, 'name': r['name'], 'gain': r['gain'], 'checks': checks, 'pass': all(c['ok'] for c in checks)})
     vp = {}
-    for arm in ARMS:
+    for arm in arms:
         x, x0 = by.get(f'{arm}_X'), by.get(f'{arm}_X0')
         xv = next((v for v in versions if v['id'] == f'{arm}_X'), None)
         if x and x0:
@@ -510,4 +567,7 @@ def rule(table):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1])
+    if sys.argv[2] == 'merge':
+        merge(sys.argv[1])
+    else:
+        main(sys.argv[1], sys.argv[2])

@@ -199,10 +199,13 @@ written.
      24 months of looks of every F moment before it (never the month itself, never the untouched months; at least 6 months);
      a trade acts at its first look where the best predicted gain clears the bar; the bar (0 to 0.3R, or never) is the one
      that made the most on that version's own trades of the 6 months before.
-   - **Versions:** entries A (iteration 10) and W (its wider-range half: usual daily range at or above the median of all
-     stocks at that minute) × exits S (held as now), X (every fact), X0 (no volume-price facts), R (random exits at X's rate,
-     with X's actions: the placebo). Entries trained 5 times (draws); the untouched months use exit models from the decide
-     months before the exam.
+   - **Versions:** two price bands, ₹250–340 (iteration 10 itself) and ₹250–1000 (iteration 12's universe, F as live with
+     liquidity and slippage scaled to the price, morning rows only); in each, entries A (every stock), T (wider-range half:
+     usual daily range at or above the median of all stocks at that minute) and N (narrower-range half) × exits S (held as
+     now), X (every fact), X0 (no volume-price facts), R (random exits at X's rate, with X's actions: the placebo). Entries
+     trained 5 times (draws); the untouched months use exit models from the decide months before the exam.
+   - **Learning curve:** for each X version, what acting added over holding and how many calls were right / wrong, half-year
+     by half-year, so it shows whether the monthly retraining gets better with more history.
    - **Rule fixed before the run:** an exit version passes if it adds +0.03R a trade over holding on the decide months with
      paired t 2+, is profitable on the exam and not worse than holding there, is not worse on the untouched months, beats
      holding in 4 of 5 draws and beats its random twin by +0.03R. Volume-price earns credit only if X passes and beats X0 by

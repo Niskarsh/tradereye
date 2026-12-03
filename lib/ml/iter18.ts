@@ -2,7 +2,7 @@ import { tenMinuteBars } from '../live/enrich';
 import { Atr, barOf, median, toSlots } from '../setups/engine';
 import { onTick, TICK } from '../study/mine';
 import { roundTripCharges } from '../setups/costs';
-import { FAST_STOP_FRAC, gridDay, LATE_END, liqBand, NEAR_TARGET_ADR, OPEN_SLIP_TICKS, stopSlip, WIDE_STOP_ADR, type GridInput } from './grid';
+import { FAST_STOP_FRAC, gridDay, LATE_END, liqBand, NEAR_TARGET_ADR, OPEN_SLIP_TICKS, stopSlip, WIDE_REF_PRICE, WIDE_STOP_ADR, wideVol, type GridInput } from './grid';
 import { F_FIRST, F_LAST, simShort, type FillOpts } from './iter17';
 
 /**
@@ -115,7 +115,10 @@ export function iter18Day(inp: GridInput): { rows: number[][]; steps: number[][]
   const atrC = new Atr();
   for (const b of tenMinuteBars(hist)) atrC.push(b);
   const adr = daily.h.slice(-10).reduce((a, h, i) => a + h - daily.l[nd - 10 + i], 0) / 10;
-  const band = liqBand(daily.v.slice(-10).reduce((a, v) => a + v, 0) / 10);
+  // fills as gridDay's realShort (nbSx): on the wide universe (₹250-1000) liquidity is scaled to a ₹340 stock and tick slippage grows with price
+  const prevClose = daily.c[nd - 1], sharesVol = daily.v.slice(-10).reduce((a, v) => a + v, 0) / 10;
+  const band = liqBand(inp.wide ? wideVol(sharesVol, prevClose) : sharesVol);
+  const ticks = inp.wide ? Math.ceil(band.ticks * Math.max(1, prevClose / WIDE_REF_PRICE) - 1e-9) : band.ticks;
   // this stock's volume by minute of the day over its last sessions: the "normal" for any 10 minutes
   const histCum = hist.map((s) => toSlots(s.bars)).filter((s): s is Slots => !!s && s.n >= LATE_END).map((s) => {
     const c = [0];
@@ -137,8 +140,8 @@ export function iter18Day(inp: GridInput): { rows: number[][]; steps: number[][]
     const atr = atrC.peek();
     if (!atr || !(atr > 0) || !(adr > 0)) continue;
     const price = day.c[k - 1];
-    const slip = Math.max(k < 20 ? OPEN_SLIP_TICKS : 1, band.ticks);
-    const f: FillOpts = { slip, through: band.ticks, stopPct: band.stopPct, fast: FAST_STOP_FRAC, outSlip: band.ticks };
+    const slip = Math.max(k < 20 ? OPEN_SLIP_TICKS : 1, ticks);
+    const f: FillOpts = { slip, through: ticks, stopPct: band.stopPct, fast: FAST_STOP_FRAC, outSlip: ticks };
     const stopPx = onTick(price + WIDE_STOP_ADR * adr, 1), tgt = onTick(price - NEAR_TARGET_ADR * adr, -1);
     const v0 = simShort(day, k, price, stopPx, tgt, risk, f);
     if (!v0) continue;

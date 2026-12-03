@@ -1,7 +1,14 @@
 /**
- * Algo Lab iteration 18, step 1 (.github/workflows/algo-lab-18.yml): builds the dataset (lib/ml/iter18Job.ts). The repo is
- * public, so this prints progress only, never the token.
- * Env: RUN_ID, ML_DIR, OVERRIDE, AWS_*, DHAN_CLIENT_ID (optional: the token must belong to this account)
+ * Algo Lab iteration 18, step 1 (.github/workflows/algo-lab-18.yml): builds the dataset for one price band
+ * (lib/ml/iter18Job.ts). The repo is public, so this prints progress only, never the token.
+ *
+ *   BAND=handoff   reads the Dhan token the Run button left in S3, overwrites it, and leaves one copy for each band's job
+ *                  (each overwritten the moment that job has read it)
+ *   BAND=narrow    ₹250-340 (iteration 10's universe)
+ *   BAND=wide      ₹250-1000 (iteration 12's universe)
+ *
+ * The two band jobs run side by side, each at 2 Dhan requests a second (Dhan allows 5).
+ * Env: RUN_ID, BAND, ML_DIR, OVERRIDE, AWS_*, DHAN_CLIENT_ID (optional: the token must belong to this account)
  */
 import { DhanClient, DhanError, clientIdFromToken } from '../lib/dhan';
 import { getChunk, putChunk } from '../lib/book/s3';
@@ -10,6 +17,7 @@ import { runIter18Grid } from '../lib/ml/iter18Job';
 import { I18_STATUS_KEY } from '../lib/ml/iter18Meta';
 
 const store = { get: getChunk, put: putChunk };
+const BANDS = ['narrow', 'wide'] as const;
 
 async function fetchText(url: string): Promise<string> {
   const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (tradereye backtest)', Accept: 'text/csv,*/*' } });
@@ -17,23 +25,37 @@ async function fetchText(url: string): Promise<string> {
   return res.text();
 }
 
-async function main() {
-  const runId = process.env.RUN_ID ?? '';
-  if (!RUN_ID.test(runId)) throw new Error('RUN_ID is missing or malformed.');
-  const pending = await getJson<{ token?: string }>(store, pendingKey(runId));
+async function takeToken(key: string): Promise<string> {
+  const pending = await getJson<{ token?: string }>(store, key);
   const token = pending?.token ?? '';
-  await putJson(store, pendingKey(runId), { used: true, at: Date.now() }); // the token is in S3 only until the job has it
-  if (!token) throw new Error('No Dhan token was handed over for this run (press Run again on Algo Lab).');
+  await putJson(store, key, { used: true, at: Date.now() }); // the token is in S3 only until the job has it
+  return token;
+}
+
+async function main() {
+  const runId = process.env.RUN_ID ?? '', band = process.env.BAND ?? '';
+  if (!RUN_ID.test(runId)) throw new Error('RUN_ID is missing or malformed.');
+  if (band === 'handoff') {
+    const token = await takeToken(pendingKey(runId));
+    if (!token) throw new Error('No Dhan token was handed over for this run (press Run again on Algo Lab).');
+    console.log(`::add-mask::${token}`);
+    const want = process.env.DHAN_CLIENT_ID?.trim();
+    if (want && clientIdFromToken(token) !== want) throw new Error('The Dhan token belongs to a different Dhan account than DHAN_CLIENT_ID.');
+    for (const b of BANDS) await putJson(store, pendingKey(`${runId}-${b}`), { token, at: Date.now() });
+    console.log('token handed to both band jobs');
+    return;
+  }
+  if (!(BANDS as readonly string[]).includes(band)) throw new Error(`BAND must be handoff, narrow or wide (got "${band}").`);
+  const token = await takeToken(pendingKey(`${runId}-${band}`));
+  if (!token) throw new Error('No Dhan token was handed over for this band (press Run again on Algo Lab).');
   console.log(`::add-mask::${token}`);
-  const want = process.env.DHAN_CLIENT_ID?.trim();
-  if (want && clientIdFromToken(token) !== want) throw new Error('The Dhan token belongs to a different Dhan account than DHAN_CLIENT_ID.');
   const prev = await getJson<RunStatus>(store, I18_STATUS_KEY);
   const startedAt = prev?.runId === runId ? prev.startedAt : Date.now();
   const r = await runIter18Grid(runId, startedAt, {
-    store, dhan: new DhanClient({ token }), fetchText, gridDir: process.env.ML_DIR ?? 'ml-data',
+    store, dhan: new DhanClient({ token }), fetchText, gridDir: process.env.ML_DIR ?? 'ml-data', minGapMs: 500, wide: band === 'wide',
     override: process.env.OVERRIDE === 'true', log: (m) => console.log(m),
   });
-  console.log(`done: ${r.rows} rows, ${r.stocks} stocks, ${r.stockDays} stock-days, ${r.looks} looks`);
+  console.log(`done (${band}): ${r.rows} rows, ${r.stocks} stocks, ${r.stockDays} stock-days, ${r.looks} looks`);
 }
 
 main().catch(async (e) => {
@@ -42,6 +64,7 @@ main().catch(async (e) => {
     : (e as Error)?.message ?? String(e);
   console.error(`failed: ${msg}`);
   const prev = await getJson<RunStatus>(store, I18_STATUS_KEY).catch(() => undefined);
-  await putJson(store, I18_STATUS_KEY, { runId: process.env.RUN_ID ?? '', state: 'failed', startedAt: prev?.startedAt ?? Date.now(), updatedAt: Date.now(), finishedAt: Date.now(), message: msg } satisfies RunStatus).catch(() => {});
+  const band = process.env.BAND && process.env.BAND !== 'handoff' ? ` (${process.env.BAND === 'wide' ? '₹250–1000' : '₹250–340'} dataset)` : '';
+  await putJson(store, I18_STATUS_KEY, { runId: process.env.RUN_ID ?? '', state: 'failed', startedAt: prev?.startedAt ?? Date.now(), updatedAt: Date.now(), finishedAt: Date.now(), message: msg + band } satisfies RunStatus).catch(() => {});
   process.exit(1);
 });

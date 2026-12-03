@@ -8,15 +8,16 @@ import { monthsNeeded, screenerDays, SCREENER } from '../setups/universe';
 import { getJson, monthKey, putJson, type RunStatus, type Store } from '../setups/store';
 import { NIFTY500 } from '../setups/job';
 import { GridWriter } from './writer';
-import { inLiveWindow, istDate, istMinute } from './wide';
+import { etfSymbols, inLiveWindow, istDate, istMinute, wideDays } from './wide';
 import { I18_STEP_COLS, iter18Day } from './iter18';
 import { I18_STATUS_KEY } from './iter18Meta';
 
 /**
- * Algo Lab iteration 18, step 1: the dataset. The universe, the period and every row are those of the normal backtest's Algo
- * Lab dataset (₹250-340, 10-day average volume 5 lakh+ shares, every 10-min close from 09:25, Jan 2022 on), so the entries are
- * iteration 10's; for every moment F can trade, one record per 10-min look while its trade is open goes to steps.bin
- * (lib/ml/iter18.ts). Its own run: no setups, no run index entry, so My Setups and the monthly Algo Live model never see it.
+ * Algo Lab iteration 18, step 1: the dataset, for one price band. 'narrow': the universe, the period and every row are those of
+ * the normal backtest's Algo Lab dataset (₹250-340, 10-day average volume 5 lakh+ shares, every 10-min close from 09:25, Jan
+ * 2022 on), so the entries are iteration 10's. 'wide': iteration 12's ₹250-1000 universe (lib/ml/wide.ts, ETFs left out, the
+ * morning closes F can trade, liquidity and slippage scaled to the price), so the entries are F as live on that band. For
+ * every moment F can trade, one record per 10-min look while its trade is open goes to steps.bin (lib/ml/iter18.ts). Its own run: no setups, no run index entry, so My Setups and the monthly Algo Live model never see it.
  * Candles come from the same S3 cache as the backtest (and iteration 17), so a cache already filled costs no Dhan requests.
  */
 export const I18_FROM = '2022-01-01';
@@ -43,6 +44,8 @@ export interface I18Deps {
   onlySymbols?: string[];
   from?: string;
   override?: boolean;
+  /** the ₹250-1000 band (iteration 12's universe) instead of ₹250-340 */
+  wide?: boolean;
 }
 
 async function pool<T>(items: T[], n: number, fn: (x: T, i: number) => Promise<void>) {
@@ -110,6 +113,9 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
   const status = async (phase: string, done?: number, total?: number, force = false) => {
     if (!force && now() - lastStatus < 5000) return;
     lastStatus = now();
+    // the other band's job failed: keep its message on the page (this band carries on, its results are still filed)
+    const cur = await getJson<RunStatus>(deps.store, I18_STATUS_KEY).catch(() => undefined);
+    if (cur?.runId === runId && cur.state === 'failed') return;
     await putJson(deps.store, I18_STATUS_KEY, { runId, state: 'running', phase, done, total, startedAt, updatedAt: now() } satisfies RunStatus);
   };
   const perStock = (e: unknown) => {
@@ -119,8 +125,9 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
 
   await status('Reading the NSE equity list', undefined, undefined, true);
   const csv = await deps.fetchText(SCRIP_MASTER_URL);
-  const master = parseScripMaster(csv);
-  const universe = [...master.entries()].filter(([s, id]) => id && (!deps.onlySymbols || deps.onlySymbols.includes(s))).map(([symbol, securityId]) => ({ symbol, securityId }));
+  const master = parseScripMaster(csv), etfs = deps.wide ? etfSymbols(csv) : new Set<string>();
+  const universe = [...master.entries()].filter(([s, id]) => id && !etfs.has(s) && (!deps.onlySymbols || deps.onlySymbols.includes(s))).map(([symbol, securityId]) => ({ symbol, securityId }));
+  const band = deps.wide ? '₹250–1000' : '₹250–340';
 
   const today = new Date(now() + IST).toISOString().slice(0, 10);
   const fromAll = deps.from ?? I18_FROM;
@@ -129,17 +136,17 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
   const to = sessions.at(-1);
   if (!to) throw new Error('Dhan returned no Nifty 500 daily candles.');
 
-  const plan: { symbol: string; securityId: string; days: string[]; daily: Candles }[] = [];
+  const plan: { symbol: string; securityId: string; days: { date: string; narrow: boolean }[]; daily: Candles }[] = [];
   await pool(universe, deps.concurrency ?? 4, async (u, i) => {
     try {
       const daily = await dhanCall(() => deps.dhan.daily({ securityId: u.securityId, segment: 'NSE_EQ', instrument: 'EQUITY', from: addDays(fromAll, -1150), to: today }));
-      const days = screenerDays(daily, SCREENER, fromAll, to);
+      const days = deps.wide ? wideDays(daily, fromAll, to) : screenerDays(daily, SCREENER, fromAll, to).map((date) => ({ date, narrow: true }));
       if (days.length) plan.push({ ...u, days, daily });
     } catch (e) { perStock(e); }
-    await status('Daily candles: which stocks passed your screener', i + 1, universe.length);
+    await status(`${band}: daily candles, which stocks are in the universe`, i + 1, universe.length);
   });
   plan.sort((a, b) => a.symbol.localeCompare(b.symbol));
-  log(`screener: ${plan.length} stocks, ${plan.reduce((a, p) => a + p.days.length, 0)} stock-days`);
+  log(`${band}: ${plan.length} stocks, ${plan.reduce((a, p) => a + p.days.length, 0)} stock-days`);
 
   const loadMonth = async (ins: { symbol: string; securityId: string; segment: string; instrument: string }, month: string): Promise<Candles> => {
     const key = monthKey(ins.symbol, month);
@@ -154,41 +161,41 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
   const niftyByDate = new Map<string, Session>();
   for (const m of months) {
     for (const s of toSessions(await loadMonth(NIFTY500, m))) niftyByDate.set(s.date, s);
-    await status('Nifty 500 1-minute history');
+    await status(`${band}: Nifty 500 1-minute history`);
   }
 
-  const grid = new GridWriter(deps.gridDir);
+  const grid = new GridWriter(deps.gridDir, deps.wide ? ['inNarrow'] : []);
   const steps = new StepWriter(deps.gridDir);
   let done = 0, stockDays = 0, skipped = 0;
   await pool(plan, deps.concurrency ?? 4, async (p) => {
     const parts: Candles[] = [];
-    for (const m of monthsNeeded(p.days)) {
+    for (const m of monthsNeeded(p.days.map((d) => d.date))) {
       try { parts.push(await loadMonth({ symbol: p.symbol, securityId: p.securityId, segment: 'NSE_EQ', instrument: 'EQUITY' }, m)); }
       catch (e) { perStock(e); skipped++; }
     }
     const sess = toSessions(joinCandles(parts));
     const byDate = new Map(sess.map((s, i) => [s.date, i]));
     const dailyDates = p.daily.t.map(dateOf);
-    for (const date of p.days) {
+    for (const { date, narrow } of p.days) {
       const i = byDate.get(date), n = niftyByDate.get(date);
       if (i === undefined || !n) { skipped++; continue; }
       const cut = dailyDates.findIndex((x) => x >= date), end = cut < 0 ? dailyDates.length : cut;
       const daily: Candles = { t: p.daily.t.slice(0, end), o: p.daily.o.slice(0, end), h: p.daily.h.slice(0, end), l: p.daily.l.slice(0, end), c: p.daily.c.slice(0, end), v: p.daily.v.slice(0, end) };
-      const r = iter18Day({ date, history: sess.slice(Math.max(0, i - 20), i), day: sess[i].bars, nifty: n.bars, daily, riskInr: DEFAULT_PARAMS.riskInr, pocRows: DEFAULT_PARAMS.pocRows });
+      const r = iter18Day({ date, history: sess.slice(Math.max(0, i - 20), i), day: sess[i].bars, nifty: n.bars, daily, riskInr: DEFAULT_PARAMS.riskInr, pocRows: DEFAULT_PARAMS.pocRows, wide: deps.wide });
       if (!r.rows.length) continue;
       // grid.add is synchronous: the row numbers below are this stock-day's rows
       const first = grid.rows;
-      grid.add(p.symbol, date, r.rows);
+      grid.add(p.symbol, date, r.rows, deps.wide ? [narrow ? 1 : 0] : []);
       if (grid.rows > 16_000_000) throw new Error('more than 16 million rows: steps.bin row numbers would lose precision');
       r.steps.forEach((rec, j) => steps.add(first + r.stepRow[j], rec));
       stockDays++;
     }
     done++;
-    await status('Building the dataset', done, plan.length);
+    await status(`${band}: building the dataset`, done, plan.length);
   });
   grid.close({ runId, from: fromAll, to, mid: to, riskInr: DEFAULT_PARAMS.riskInr });
   steps.close();
-  log(`dataset: ${grid.rows} rows, ${steps.rows} looks, ${stockDays} stock-days (skipped ${skipped})`);
-  await putJson(deps.store, I18_STATUS_KEY, { runId, state: 'running', phase: `Training the entry models on ${grid.rows.toLocaleString('en-IN')} moments, then the exit models on ${steps.rows.toLocaleString('en-IN')} looks (several hours)`, startedAt, updatedAt: now() } satisfies RunStatus);
+  log(`${band} dataset: ${grid.rows} rows, ${steps.rows} looks, ${stockDays} stock-days (skipped ${skipped})`);
+  await putJson(deps.store, I18_STATUS_KEY, { runId, state: 'running', phase: `${band} dataset done; training the entry models on ${grid.rows.toLocaleString('en-IN')} moments, then the exit models on ${steps.rows.toLocaleString('en-IN')} looks (several hours)`, startedAt, updatedAt: now() } satisfies RunStatus);
   return { rows: grid.rows, stocks: plan.length, stockDays, looks: steps.rows };
 }

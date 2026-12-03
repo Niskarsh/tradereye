@@ -66,6 +66,22 @@ test('iter18: the rows are the normal dataset\'s rows, and every look belongs to
   assert.ok(I18_VP_KEYS.length >= 10 && I18_VP_KEYS.every((k) => (I18_FACT_KEYS as readonly string[]).includes(k)));
 });
 
+test('iter18: on the wide universe (₹250-1000) the no-action result is still nbSx, and the rows stop at 10:55', () => {
+  let n = 0;
+  for (const seed of [31, 32, 33]) for (const vol of [6e5, 3e6]) {
+    const inp = inputs(vol, seed, -0.01);
+    // a ₹900 stock: every price scaled by 3
+    const up = (b: Bar) => ({ ...b, o: tick(b.o * 3), h: tick(b.h * 3), l: tick(b.l * 3), c: tick(b.c * 3) });
+    const daily = { ...inp.daily, o: inp.daily.o.map((x) => x * 3), h: inp.daily.h.map((x) => x * 3), l: inp.daily.l.map((x) => x * 3), c: inp.daily.c.map((x) => x * 3) };
+    const w = { ...inp, day: inp.day.map(up), history: inp.history.map((s) => ({ ...s, bars: s.bars.map(up) })), daily, wide: true };
+    const r = iter18Day(w);
+    assert.deepEqual(r.rows, gridDay(w));
+    assert.ok(r.rows.every((row) => row[0] <= 100));
+    r.steps.forEach((rec, i) => { assert.equal(at(rec, 'net0'), r.rows[r.stepRow[i]][col('nbSx')]); n++; });
+  }
+  assert.ok(n > 50, `${n} looks`);
+});
+
 test('iter18: simFrom from the entry with the first stop is F\'s own trade; exit now is the close at market after charges', () => {
   let n = 0;
   for (const seed of [11, 12, 13, 14, 15]) for (const vol of [1e6, 4e6, 1.2e7]) {
@@ -147,11 +163,12 @@ test('iter18: the downloaded Markdown carries the verdict, every version, the ru
     iter18: {
       table: [row('A_S', 'S'), row('A_X', 'X'), row('A_X0', 'X0'), row('A_R', 'R')],
       verdict: { message: 'No exit version passes', outcome: 'not-better', pick: null, versions: [{ id: 'A_X', name: 'A + dynamic exits', gain: 0.04, checks: [{ label: 'paired t 2.0+', ok: true }], pass: false }], volumePrice: { A: { gap: 0.01, credit: false } } },
-      exits: { A_X: { trades: 100, acted: 30, byAction: [{ action: 'x', name: 'Exit at market', n: 20, sumR: 2, saved: 5, savedN: 12, cut: -3, cutN: 8, wouldWin: 9, wouldLose: 11 }], byLook: [{ look: '10 min', n: 5, sumR: 1 }] } },
+      exits: { A_X: { trades: 100, acted: 30, byAction: [{ action: 'x', name: 'Exit at market', n: 20, sumR: 2, saved: 5, savedN: 12, cut: -3, cutN: 8, wouldWin: 9, wouldLose: 11 }], byLook: [{ look: '10 min', n: 5, sumR: 1 }], byHalf: [{ half: '2024 H1', trades: 50, acted: 10, gain: 0.02, right: 6, wrong: 4 }] } },
+      missingBands: ['₹250–1000'],
       lean: { X: { vpShare: 0.4, top: [{ f: 'volBias', label: 'Volume on down minutes vs up minutes', share: 0.2, vp: true }] }, X0: null },
       bars: { A_X: [{ month: '2024-01', bar: 0.1 }, { month: '2024-02', bar: null }] },
       settings: { trainMonths: 24, minTrainMonths: 6, barMonths: 6, bars: [0, 0.1], maxLooks: 300000 },
     },
   });
-  for (const s of ['## Verdict', 'No exit version passes', '## Every version', '| A_X |', '## The rule, version by version', 'Volume-price on A', '## What the exits did: A_X', 'Exit at market', 'Volume on down minutes', '2024-02 never', '## Settings']) assert.ok(md.includes(s), s);
+  for (const s of ['## Verdict', 'No exit version passes', '## Every version', '| A_X |', '## The rule, version by version', 'Volume-price on A', '## What the exits did: A_X', 'Exit at market', 'Volume on down minutes', '2024-02 never', '## Settings', '2024 H1', 'Did not finish: ₹250–1000']) assert.ok(md.includes(s), s);
 });

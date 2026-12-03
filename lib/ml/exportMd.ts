@@ -53,7 +53,8 @@ interface I18Action { action: string; name: string; n: number; sumR: number; sav
 export interface ExportIter18 {
   table: I18Row[];
   verdict: { message: string; outcome: string; pick: string | null; versions: { id: string; name: string; gain: number; checks: { label: string; ok: boolean }[]; pass: boolean }[]; volumePrice: Record<string, { gap: number; credit: boolean }> };
-  exits?: Record<string, { trades: number; acted: number; byAction: I18Action[]; byLook: { look: string; n: number; sumR: number }[] }>;
+  exits?: Record<string, { trades: number; acted: number; byAction: I18Action[]; byLook: { look: string; n: number; sumR: number }[]; byHalf?: { half: string; trades: number; acted: number; gain: number; right: number; wrong: number }[] }>;
+  missingBands?: string[];
   bars?: Record<string, { month: string; bar: number | null }[]>;
   lean?: Record<string, { vpShare: number; top: { f: string; label: string; share: number; vp: boolean }[] } | null>;
   settings?: { trainMonths: number; minTrainMonths: number; barMonths: number; bars: number[]; maxLooks: number };
@@ -130,8 +131,8 @@ function iter17Md(it: ExportIter17): string {
 /** iteration 18: every entry / exit version against holding as now, the rule, what the exits did, what they leaned on */
 function iter18Md(it: ExportIter18): string {
   const v = it.verdict;
-  const parts: string[] = [`## Verdict (rule fixed before the run)\n**${v.outcome}**: ${v.message}`];
-  parts.push('## Every version (decide months, realistic fills, after costs at ₹300 risk)\nS = held to stop / target / 15:15 as now · X = dynamic exits · X0 = dynamic exits without the volume-price facts · R = random exits at X\'s rate (placebo)\n\n' + table(
+  const parts: string[] = [`## Verdict (rule fixed before the run)\n**${v.outcome}**: ${v.message}${it.missingBands?.length ? `\n\nDid not finish: ${it.missingBands.join(', ')}` : ''}`];
+  parts.push('## Every version (decide months, realistic fills, after costs at ₹300 risk)\nids: A / T / N = every stock / wider-range half / narrower-range half; 340 / 1000 = the ₹250–340 / ₹250–1000 band; S = held to stop / target / 15:15 as now · X = dynamic exits · X0 = dynamic exits without the volume-price facts · R = random exits at X\'s rate (placebo)\n\n' + table(
     ['id', 'Version', 'Trades', 'R/trade', 't', 'vs holding', 'paired t', 'R/month', 'Months green', 'Exam', 'Exam R', 'Untouched', 'Draws', 'Shadow'],
     it.table.map((x) => [x.id, x.name, x.dev.n, r(x.dev.netR), f(x.dev.t, 1), x.kind === 'S' ? '–' : r(x.gain), x.kind === 'S' ? '–' : f(x.pairedT, 1), f(x.perMonthR, 2), green(x.dev),
       examText(x.exam), f(x.examSumR, 1), x.untouched?.n ? `${r(x.untouched.netR)} (t ${f(x.untouched.t, 1)}, ${x.untouched.n})` : '–',
@@ -143,7 +144,8 @@ function iter18Md(it: ExportIter18): string {
     parts.push(`## What the exits did: ${k} (decide months, ${e.acted} of ${e.trades} trades acted)\nsaved = R gained on trades where acting beat holding · cut = R lost where holding would have done better · would win / lose = how holding would have ended\n\n`
       + table(['Action', 'Trades', 'Net R', 'Saved', 'Saved (n)', 'Cut', 'Cut (n)', 'Would win', 'Would lose'],
         e.byAction.map((a) => [a.name, a.n, f(a.sumR, 1), f(a.saved, 1), a.savedN, f(a.cut, 1), a.cutN, a.wouldWin, a.wouldLose]))
-      + '\n\n' + table(['When it acted', 'Trades', 'Net R'], e.byLook.map((b) => [b.look, b.n, f(b.sumR, 1)])));
+      + '\n\n' + table(['When it acted', 'Trades', 'Net R'], e.byLook.map((b) => [b.look, b.n, f(b.sumR, 1)]))
+      + (e.byHalf?.length ? '\n\nLearning, half-year by half-year (all trades of that half):\n\n' + table(['Half', 'Trades', 'Acted', 'Gain a trade vs holding', 'Right calls', 'Wrong calls'], e.byHalf.map((h) => [h.half, h.trades, h.acted, r(h.gain), h.right, h.wrong])) : ''));
   }
   for (const [k, l] of Object.entries(it.lean ?? {})) {
     if (!l) continue;
