@@ -1,0 +1,160 @@
+# Algo Lab iteration 18: iteration 10's entries with dynamic exits (exit / break-even / trail, decided every 10 minutes in a
+# trade from the trade's state and the volume-price picture), on iteration 10's stocks and on their wider-range half. Started
+# only by the Run button on Algo Lab. Research only: its dataset is its own artifact ("grid-i18" + "steps-i18") and its
+# results go only to the iteration ledger, so the normal backtest, My Setups and both Algo Live model workflows never see them.
+#
+# The repo is public, so this log is public: the jobs print progress only. The Dhan token is not an input; tradereye leaves
+# it in S3 under the run id and the job overwrites it the moment it has read it.
+name: Algo Lab iteration 18
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run id (set by tradereye's Run button)
+        required: true
+        type: string
+      override:
+        description: Keep running 08:40-11:15 on weekdays (slowed to 1 Dhan request a second there)
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: algo-lab-18
+  cancel-in-progress: false
+
+permissions:
+  contents: write  # only to tag the code of this iteration
+
+jobs:
+  dataset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Build the dataset
+        run: npx --yes tsx@4 scripts/ml-iter18-grid.ts
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          OVERRIDE: ${{ inputs.override }}
+          DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_S3_BUCKET_NAME: ${{ secrets.S3_BUCKET }}
+          NODE_OPTIONS: --max-old-space-size=9216
+          ML_DIR: ml-data
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grid-i18
+          path: ml-data/grid.*
+          retention-days: 3
+          compression-level: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: steps-i18
+          path: ml-data/steps.*
+          retention-days: 3
+          compression-level: 1
+
+  models:
+    needs: dataset
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        # the entries (A and W share one set of models): the main draw and 4 more training draws
+        shard: [main, seed2, seed3, seed4, seed5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: grid-i18
+          path: ml-data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet numpy pandas scikit-learn
+      - name: Walk-forward entry models (${{ matrix.shard }})
+        run: python scripts/ml_iter18.py ml-data ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: i18-${{ matrix.shard }}
+          path: ml-data/i18-${{ matrix.shard }}.json
+          retention-days: 2
+
+  exits:
+    needs: [dataset, models]
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: grid-i18
+          path: ml-data
+      - uses: actions/download-artifact@v4
+        with:
+          name: steps-i18
+          path: ml-data
+      - uses: actions/download-artifact@v4
+        continue-on-error: true  # a missing training draw only weakens the draws check
+        with:
+          pattern: i18-*
+          path: ml-data
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet numpy pandas scikit-learn
+      - name: Exit models, the rule
+        run: python scripts/ml_iter18_exits.py ml-data
+      - uses: actions/upload-artifact@v4
+        with:
+          name: i18-result
+          path: ml-data/i18.json
+          retention-days: 3
+
+  finish:
+    needs: [dataset, models, exits]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: i18-result
+          path: ml-data
+      - name: File the iteration
+        run: npx --yes tsx@4 scripts/ml-iter18-upload.ts
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          ML_DIR: ml-data
+          EXITS: ${{ needs.exits.result }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_S3_BUCKET_NAME: ${{ secrets.S3_BUCKET }}
+      - name: Tag the code of this iteration
+        if: success()
+        continue-on-error: true
+        run: |
+          ITER=$(grep -oP '^ITERATION = \K\d+' scripts/ml_iter18.py)
+          git tag "algo-iter-${ITER}-${RUN_ID}" "$GITHUB_SHA"
+          git push origin "algo-iter-${ITER}-${RUN_ID}"
+        env:
+          RUN_ID: ${{ inputs.run_id }}
