@@ -91,6 +91,12 @@ class Looks:
         g = {c: np.asarray(raw[f_rows, gc.index(c)]) for c in ['date', 'sym'] + EXTRA}
         days = self.dates[g['date'].astype(int)]
         self.key = pd.Series(f_rows, index=pd.MultiIndex.from_arrays([days, self.symbols[g['sym'].astype(int)], slot[f_rows]]))
+        # the wide band's dataset can hold the same stock-day twice (iteration 18's first run stopped here): keep the first;
+        # every trade's result is still checked against its look records below (attach_rows)
+        dup = self.key.index.duplicated(keep='first')
+        if dup.any():
+            log('rows with the same day, stock and slot (kept the first):', int(dup.sum()))
+            self.key = self.key[~dup]
         self.row_extra = {c: pd.Series(g[c], index=f_rows) for c in EXTRA}
         month_of = pd.Series(np.array([mc(x[:7]) for x in days], dtype=np.int32), index=f_rows)
         mo = month_of.reindex(self.row).values
