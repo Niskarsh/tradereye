@@ -7,6 +7,7 @@ import { istDateTime } from '@/lib/live/time';
 import { WIDE_STATUS_KEY } from '@/lib/ml/wideJob';
 import { I18_STATUS_KEY } from '@/lib/ml/iter18Meta';
 import { I17_STATUS_KEY } from '@/lib/ml/iter17Meta';
+import { I19_STATUS_KEY } from '@/lib/ml/iter19Meta';
 import { inLiveWindow } from '@/lib/ml/wide';
 
 export const dynamic = 'force-dynamic';
@@ -35,10 +36,11 @@ export async function POST(req: Request) {
   try {
     const override = ((await req.json().catch(() => ({}))) as { override?: unknown }).override === true;
     if (inLiveWindow(Date.now()) && !override) return NextResponse.json({ error: 'LIVE_WINDOW', message: 'Between 08:40 and 11:15 on a weekday Algo Live needs Dhan\'s request limit. Tick "Run during market hours" to start anyway.' }, { status: 409 });
-    const [cur, bt, wide, other] = await Promise.all([getJson<RunStatus>(store, I18_STATUS_KEY), getJson<RunStatus>(store, STATUS_KEY), getJson<RunStatus>(store, WIDE_STATUS_KEY), getJson<RunStatus>(store, I17_STATUS_KEY)]);
+    const [cur, bt, wide, other, other19] = await Promise.all([getJson<RunStatus>(store, I18_STATUS_KEY), getJson<RunStatus>(store, STATUS_KEY), getJson<RunStatus>(store, WIDE_STATUS_KEY), getJson<RunStatus>(store, I17_STATUS_KEY), getJson<RunStatus>(store, I19_STATUS_KEY)]);
     if (isActive(cur)) return NextResponse.json({ error: 'RUNNING', message: 'This run is already going.', status: cur }, { status: 409 });
     if (isActive(wide)) return NextResponse.json({ error: 'WIDE_RUNNING', message: 'The wide-universe run is going and shares Dhan\'s request limit: start this once it is done.' }, { status: 409 });
     if (isActive(other)) return NextResponse.json({ error: 'OTHER_RUNNING', message: 'Iteration 17\'s run is going and shares Dhan\'s request limit: start this once it is done.' }, { status: 409 });
+    if (isActive(other19)) return NextResponse.json({ error: 'OTHER_RUNNING', message: 'Iteration 19\'s run is going and shares Dhan\'s request limit: start this once it is done.' }, { status: 409 });
     if (isActive(bt)) return NextResponse.json({ error: 'BACKTEST_RUNNING', message: 'The backtest is running and shares Dhan\'s request limit: start this once it is done.' }, { status: 409 });
     const runId = `${istDateTime(Date.now()).replace(/[: ]/g, '-').slice(0, 16)}-${Math.random().toString(36).slice(2, 6)}`;
     await putJson(store, pendingKey(runId), { token: g.token, at: Date.now() });

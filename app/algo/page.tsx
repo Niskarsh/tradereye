@@ -6,6 +6,8 @@ import { Iter17RunCard } from '@/components/algo/Iter17RunCard';
 import { Iter17Card, type Iter17 } from '@/components/algo/Iter17Card';
 import { Iter18RunCard } from '@/components/algo/Iter18RunCard';
 import { Iter18Card, type Iter18 } from '@/components/algo/Iter18Card';
+import { Iter19RunCard } from '@/components/algo/Iter19RunCard';
+import { Iter19Card, type Iter19 } from '@/components/algo/Iter19Card';
 import type { WideBlock, WideCell, WideLiquid } from '@/lib/ml/wide';
 import { exportFileName, mlToMarkdown, type ExportMl } from '@/lib/ml/exportMd';
 import { relabelSized } from '@/lib/ml/sized';
@@ -49,7 +51,7 @@ interface Strat {
   bands?: (S & { band: string; old: number })[] | null;
 }
 interface Ml {
-  v: 1 | 2; iteration: number; changes: string[]; runId: string; code?: string | null; createdAt: number; period: { from: string; to: string }; examFrom: string;
+  v: 1 | 2 | 3; iteration: number; changes: string[]; runId: string; code?: string | null; createdAt: number; period: { from: string; to: string }; examFrom: string;
   rows: number; stocks: number; days: number;
   setup: { trainMonths: number; valMonths: number; examMonths: number; maxPerDay: number; maxPerSide: number; riskInr: number; neutralTimes: string[]; neutralK: number };
   baselineTight: { long: number; short: number };
@@ -64,6 +66,7 @@ interface Ml {
   wide?: WideResult;
   iter17?: Iter17;
   iter18?: Iter18;
+  iter19?: Iter19;
   narrowStocks?: number;
   volChoice?: { id: string | null; name: string | null; rule: { netR: number; t: number; n: number }; order: string[]; tried: { id: string; name: string; netR: number; t: number; n: number; perMonth?: number | null; ok: boolean }[] } | null;
   capChoice?: { id: string | null; name: string | null; rule: { netR: number; t: number }; order: string[]; tried: { id: string; name: string; netR: number; t: number; n: number; ok: boolean }[] } | null;
@@ -834,12 +837,22 @@ export default function AlgoPage() {
         </header>
         {(history.length > 0 || live) && <Picker history={history} live={live} ml={ml} run={run ?? ''} open={open} />}
         {ml && <div className="flex justify-end"><DownloadResults ml={ml} /></div>}
+        <Iter19RunCard onDone={() => setReload((n) => n + 1)} />
         <Iter18RunCard onDone={() => setReload((n) => n + 1)} />
         <Iter17RunCard onDone={() => setReload((n) => n + 1)} />
         {err && <p className="text-xs text-data-red-text">{err}</p>}
         {ml === undefined && !err && <p className="flex items-center gap-2 text-xs text-ink-3"><Loader2 className="h-4 w-4 animate-spin" />Loading…</p>}
         {ml === null && <Card title="No results yet" sub="Made by the backtest run: press Re-run on My Analysis → My Setups. The model step adds about an hour after the backtest."><span /></Card>}
-        {ml && !v2 && <Card title="This run was made by iteration 1" sub="Press Re-run on My Analysis → My Setups to run iteration 2. Its headline is in the table below."><span /></Card>}
+        {ml && ml.v === 3 && ml.iter19 && (
+          <>
+            <Card title={`Iteration ${ml.iteration}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks · daily candles`}>
+              <ul className="list-disc space-y-1 pl-4 text-xs text-ink-2">{(ml.changes ?? []).map((c) => <li key={c}>{c}</li>)}</ul>
+              {ml.code && <p className="mt-1 text-[11px] text-ink-3">Code version {codeLink(ml.code)} (also tagged algo-iter-{ml.iteration}-{ml.runId} on GitHub).</p>}
+            </Card>
+            <Iter19Card it={ml.iter19} />
+          </>
+        )}
+        {ml && !v2 && ml.v !== 3 && <Card title="This run was made by iteration 1" sub="Press Re-run on My Analysis → My Setups to run iteration 2. Its headline is in the table below."><span /></Card>}
         {v2 && s && (
           <>
             <Card title={`Iteration ${v2.iteration}: what changed`} sub={`${fmtDate(v2.period.from)} – ${fmtDate(v2.period.to)} · ${v2.stocks} stocks · ${v2.rows.toLocaleString('en-IN')} moments (every 10-min close 09:35–14:45) · exam months from ${mon(v2.examFrom)}`}>
