@@ -136,6 +136,18 @@ def check_planted():
     print('planted: ok', it['verdict']['message'])
 
 
+def check_duplicate_rows():
+    """a dataset holding the same stock-day twice (the wide band's first run) still runs"""
+    with tempfile.TemporaryDirectory() as d:
+        make(d, True)
+        head = json.load(open(os.path.join(d, 'grid.json')))
+        g = np.fromfile(os.path.join(d, 'grid.bin'), dtype=np.float32).reshape(-1, head['width'])
+        np.concatenate([g, g[:9]]).tofile(os.path.join(d, 'grid.bin'))  # one stock-day again, at the end
+        lk = ex.Looks(d)
+        assert lk.key.index.is_unique
+    print('duplicate rows: ok')
+
+
 def check_noise():
     res = run(False)
     it = res['iter18']
@@ -171,5 +183,6 @@ def check_entries():
 
 if __name__ == '__main__':
     check_entries()
+    check_duplicate_rows()
     check_planted()
     check_noise()
