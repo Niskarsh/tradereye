@@ -61,7 +61,7 @@ resource "aws_instance" "tradereye_app" {
 
   root_block_device {
     volume_type = "gp3"
-    volume_size = 12
+    volume_size = 16 # the machine was created with 16 GB; an EBS disk can grow but never shrink
     encrypted   = true
   }
 
