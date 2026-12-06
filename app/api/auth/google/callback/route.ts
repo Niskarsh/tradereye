@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { exchangeCode, redirectUri, safeNext, verifyIdToken, type LoginState } from '@/lib/auth/google';
+import { appOrigin, exchangeCode, redirectUri, safeNext, verifyIdToken, type LoginState } from '@/lib/auth/google';
 import { OAUTH_COOKIE, SESSION_COOKIE, SESSION_DAYS, cookieFrom, createSession, isOwnerAccount, unsign } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const back = (q: string) => {
-    const r = NextResponse.redirect(new URL(`/?auth=${q}`, req.url));
+    const r = NextResponse.redirect(new URL(`/?auth=${q}`, appOrigin(req)));
     r.cookies.set(OAUTH_COOKIE, '', { httpOnly: true, secure: true, sameSite: 'lax', path: '/api/auth/google', maxAge: 0 });
     return r;
   };
@@ -28,7 +28,7 @@ export async function GET(req: Request) {
       console.warn('[auth] sign-in refused for a non-owner Google account');
       return back('denied');
     }
-    const r = NextResponse.redirect(new URL(process.env.OWNER_GOOGLE_ID?.trim() ? safeNext(st.next) : `/?auth=welcome&gid=${encodeURIComponent(c.sub)}`, req.url));
+    const r = NextResponse.redirect(new URL(process.env.OWNER_GOOGLE_ID?.trim() ? safeNext(st.next) : `/?auth=welcome&gid=${encodeURIComponent(c.sub)}`, appOrigin(req)));
     r.cookies.set(SESSION_COOKIE, await createSession({ email: c.email, sub: c.sub, name: c.name, picture: c.picture }), { httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: SESSION_DAYS * 86400 });
     r.cookies.set(OAUTH_COOKIE, '', { httpOnly: true, secure: true, sameSite: 'lax', path: '/api/auth/google', maxAge: 0 });
     return r;

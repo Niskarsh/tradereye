@@ -15,7 +15,8 @@ export async function proxy(req: NextRequest) {
   const g = gate(path, signedIn);
   if (g === 'allow') return NextResponse.next();
   if (g === 'deny-api') return NextResponse.json({ error: 'LOGIN_REQUIRED', message: 'Sign in with Google first.' }, { status: 401 });
-  const to = new URL('/', req.url);
+  // APP_URL when set: self-hosted, Next sees requests as http://localhost:3000
+  const to = new URL('/', (process.env.APP_URL ?? '').trim().replace(/\/+$/, '') || req.url);
   to.searchParams.set('login', '1');
   to.searchParams.set('next', path + req.nextUrl.search);
   return NextResponse.redirect(to);

@@ -86,8 +86,15 @@ export async function verifyIdToken(idToken: string, p: { clientId: string; nonc
   return c;
 }
 
-/** Where Google sends the browser back to (APP_URL wins, else the site the request came to). */
+/**
+ * The site's public address: APP_URL wins, else the address the request came to. Self-hosted (EC2 behind the
+ * Cloudflare Tunnel), Next sees every request as http://localhost:3000, so redirects must be built from this.
+ */
+export function appOrigin(req: Request): string {
+  return (process.env.APP_URL ?? '').trim().replace(/\/+$/, '') || new URL(req.url).origin;
+}
+
+/** Where Google sends the browser back to. */
 export function redirectUri(req: Request): string {
-  const base = (process.env.APP_URL ?? '').trim().replace(/\/+$/, '') || new URL(req.url).origin;
-  return `${base}/api/auth/google/callback`;
+  return `${appOrigin(req)}/api/auth/google/callback`;
 }
