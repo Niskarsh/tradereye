@@ -93,7 +93,7 @@ export class DhanClient {
       securityId: String(p.securityId), exchangeSegment: p.segment, instrument: p.instrument,
       interval: String(p.interval ?? 1), fromDate: `${p.from} 09:00:00`, toDate: `${p.to} 15:35:00`,
     });
-    return parseCandles(raw);
+    return parseCandles(raw, Date.now(), { from: p.from, to: p.to });
   }
 
   /** Today's trade book: every fill so far, running positions included. */
@@ -134,7 +134,7 @@ export class DhanClient {
       securityId: String(p.securityId), exchangeSegment: p.segment, instrument: p.instrument,
       expiryCode: 0, oi: false, fromDate: p.from, toDate: p.to,
     });
-    return parseCandles(raw);
+    return parseCandles(raw, Date.now(), { from: p.from, to: p.to });
   }
 }
 
@@ -150,9 +150,17 @@ export function previousClose(daily: Candles, date: string): number | undefined 
 
 const EPOCH_1980 = 315532800;
 
-/** Picks the epoch (Unix, or 1980-based) that lands within the last ~6 years, which is what Dhan serves. */
-export function epochOffset(firstTs: number, nowMs: number = Date.now()): number {
-  const lo = nowMs - 6 * 365 * 86400_000, hi = nowMs + 3 * 86400_000;
+/**
+ * Picks the epoch (Unix, or 1980-based) of Dhan's timestamps. With the asked-for window (IST date keys) the offset is the one
+ * that lands the first candle inside it: a guess on "the last ~6 years" read 2015-2018 daily candles as 2025-2028 (the
+ * 1980 offset is exactly 10 years), which broke iteration 19's swing test. Without a window: the last ~6 years, as before.
+ */
+export function epochOffset(firstTs: number, nowMs: number = Date.now(), window?: { from: string; to: string }): number {
+  let lo = nowMs - 6 * 365 * 86400_000, hi = nowMs + 3 * 86400_000;
+  if (window) {
+    lo = Date.parse(`${window.from}T00:00:00+05:30`) - 7 * 86400_000;
+    hi = Math.min(hi, Date.parse(`${window.to}T23:59:59+05:30`) + 3 * 86400_000);
+  }
   const ok = (off: number) => { const ms = (firstTs + off) * 1000; return ms >= lo && ms <= hi; };
   if (ok(0)) return 0;
   if (ok(EPOCH_1980)) return EPOCH_1980;
@@ -160,11 +168,11 @@ export function epochOffset(firstTs: number, nowMs: number = Date.now()): number
 }
 
 /** Dhan returns parallel arrays; the timestamp epoch has appeared in both Unix and 1980-based form. */
-export function parseCandles(raw: any, nowMs: number = Date.now()): Candles {
+export function parseCandles(raw: any, nowMs: number = Date.now(), window?: { from: string; to: string }): Candles {
   const d = raw?.data?.open ? raw.data : raw;
   const out: Candles = { t: [], o: [], h: [], l: [], c: [], v: [] };
   if (!d || !Array.isArray(d.timestamp) || d.timestamp.length === 0) return out;
-  const offset = epochOffset(Number(d.timestamp[0]), nowMs);
+  const offset = epochOffset(Number(d.timestamp[0]), nowMs, window);
   for (let i = 0; i < d.timestamp.length; i++) {
     out.t.push(Number(d.timestamp[i]) + offset);
     out.o.push(Number(d.open[i])); out.h.push(Number(d.high[i]));

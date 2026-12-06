@@ -16,9 +16,10 @@ import { RUN_ID, getJson, pendingKey, putJson, type RunStatus } from '../lib/set
 import { runIter18Grid } from '../lib/ml/iter18Job';
 import { I18_STATUS_KEY } from '../lib/ml/iter18Meta';
 import { I19_STATUS_KEY } from '../lib/ml/iter19Meta';
+import { I20_STATUS_KEY } from '../lib/ml/iter20Meta';
 
-/** STATUS=iter19: the same datasets built for iteration 19's intraday part (its progress shows on iteration 19's card) */
-const STATUS_KEY = process.env.STATUS === 'iter19' ? I19_STATUS_KEY : I18_STATUS_KEY;
+/** STATUS=iter19 / iter20: the same datasets built for that iteration's intraday part (its progress shows on its card) */
+const STATUS_KEY = process.env.STATUS === 'iter19' ? I19_STATUS_KEY : process.env.STATUS === 'iter20' ? I20_STATUS_KEY : I18_STATUS_KEY;
 
 const store = { get: getChunk, put: putChunk };
 const BANDS = ['narrow', 'wide'] as const;

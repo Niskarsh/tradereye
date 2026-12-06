@@ -1,4 +1,5 @@
 import { relabelSized } from './sized';
+import type { Iter20 } from './iter20';
 /**
  * One Algo Lab iteration as a Markdown file, for pasting into a chat with Claude: everything the Algo Lab page shows for
  * every version (not only the one open on screen). Built from the same JSON the page loads, so nothing new is fetched.
@@ -76,7 +77,7 @@ export interface ExportIter19 {
   intradayMissing?: string;
 }
 export interface ExportMl {
-  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; runId: string; code?: string | null; createdAt: number; changes?: string[];
+  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; runId: string; code?: string | null; createdAt: number; changes?: string[];
   period?: { from: string; to: string }; examFrom?: string; rows?: number; stocks?: number; days?: number; narrowStocks?: number;
   setup?: { maxPerDay?: number; maxPerSide?: number; riskInr?: number; trainMonths?: number; valMonths?: number };
   best?: string; locked?: string; strategies: Strat[];
@@ -172,14 +173,14 @@ function iter18Md(it: ExportIter18): string {
 }
 
 /** iteration 19 (swing longs): its own report, nothing intraday in it */
-function iter19Md(raw: ExportMl, it: ExportIter19): string {
+function iter19Md(raw: ExportMl, it: ExportIter19, swingOnly = false): string {
   const when = new Date(raw.createdAt).toISOString().slice(0, 16).replace('T', ' ');
   const inr = (x: number | null | undefined) => (x == null ? '–' : `₹${Math.round(x).toLocaleString('en-IN')}`);
   const parts = [
-    `# Algo Lab iteration ${raw.iteration} — run ${raw.runId}`,
-    `- Run: ${when} UTC · code ${raw.code ?? '–'}\n- Data: ${raw.period ? `${raw.period.from} to ${raw.period.to}` : '–'} · daily candles · periods: untouched ${it.periods.untouched}, decide ${it.periods.decide}, exam ${it.periods.exam}, shadow ${it.periods.shadow}\n- Data notes: ${JSON.stringify(it.data)}`,
-    '## What changed\n' + (raw.changes ?? []).map((c) => `- ${c}`).join('\n'),
-    it.intraday
+    swingOnly ? '' : `# Algo Lab iteration ${raw.iteration} — run ${raw.runId}`,
+    `${swingOnly ? '## Swing data\n' : `- Run: ${when} UTC · code ${raw.code ?? '–'}\n`}- Data: ${it.data?.from ? `${it.data.from} to ${it.data.to}` : raw.period ? `${raw.period.from} to ${raw.period.to}` : '–'} · daily candles · periods: untouched ${it.periods.untouched}, decide ${it.periods.decide}, exam ${it.periods.exam}, shadow ${it.periods.shadow}\n- Data notes: ${JSON.stringify(it.data)}`,
+    swingOnly ? '' : '## What changed\n' + (raw.changes ?? []).map((c) => `- ${c}`).join('\n'),
+    swingOnly ? '' : it.intraday
       ? `## Intraday: entry fixes for Algo Live (judged on exam + untouched months and the draws only)\n**${it.intraday.verdict.outcome}**: ${it.intraday.verdict.message}${it.intraday.missingBands.length ? `\n\nDid not finish: ${it.intraday.missingBands.join(', ')}` : ''}\n\n`
         + table(['id', 'Version', 'Exam R', 'Exam trades', 'Exam R/trade', 'Untouched', 'Shadow', 'Draws (exam R/trade)', 'Decide (seen)', 'Rule'],
           it.intraday.table.map((x) => {
@@ -206,10 +207,46 @@ function iter19Md(raw: ExportMl, it: ExportIter19): string {
     parts.push(`## ${id}: ₹ by month (realised, ₹20,000 cash)\n` + Object.entries(d.byMonth).map(([m, v]) => `${m} ${inr(v)}`).join(' · '));
   }
   parts.push('## Assumptions\n' + it.assumptions.map((a) => `- ${a}`).join('\n'));
+  return parts.filter(Boolean).join('\n\n') + '\n';
+}
+
+/** iteration 20: the selectivity test on iteration 10, then the swing test on corrected data */
+function iter20Md(raw: ExportMl, it: Iter20): string {
+  const when = new Date(raw.createdAt).toISOString().slice(0, 16).replace('T', ' ');
+  const parts = [
+    `# Algo Lab iteration ${raw.iteration} — run ${raw.runId}`,
+    `- Run: ${when} UTC · code ${raw.code ?? '–'}${it.intraday?.period ? `\n- Intraday data: ${it.intraday.period.from} to ${it.intraday.period.to} · ${it.intraday.stocks ?? '–'} stocks (₹250–340) · draws: ${it.intraday.draws.join(', ')}` : ''}`,
+    '## What changed\n' + (raw.changes ?? []).map((c) => `- ${c}`).join('\n'),
+  ];
+  const x = it.intraday;
+  if (!x) parts.push(`## Intraday\n${it.intradayMissing ?? 'missing'}`);
+  else {
+    parts.push(`## Intraday verdict (rule fixed before the run)\n**${x.verdict.outcome}**: ${x.verdict.message}`);
+    if (x.score) {
+      parts.push(`## Score check: does a higher score mean a better trade?\n${x.score.message}\n\n` + table(['Fifth', 'Score ÷ bar', 'Decide R/trade', 'Unseen R/trade'],
+        x.score.rows.map((q) => [q.fifth, q.from == null ? `< ${f(q.to)}` : q.to == null ? `${f(q.from)}+` : `${f(q.from)}–${f(q.to)}`, `${r(q.dev.netR)} (${q.dev.n})`, q.unseen.n ? `${r(q.unseen.netR)} (${q.unseen.n})` : '–']))
+        + `\n\nStrongest minus weakest (unseen): ${r(x.score.spread)} · ${x.score.stepsUp} of 4 steps up · rank correlation ${f(x.score.rank)} on ${x.score.unseenTrades} unseen trades.`);
+    }
+    parts.push('## Intraday: every version (after costs, ₹300 risk unless said)\n' + table(
+      ['id', 'Version', 'Trades/week', 'Max/day', 'Decide R/trade', 't', 'Exam R/trade', 'Untouched', 'Shadow', 'Draws (exam R/trade)', 'R/month', 'Worst month', 'Deepest drop', 'R per R of drop', '₹/month at ₹300', '₹/month same drop', 'Months bar stood aside', 'Rule'],
+      x.table.map((y) => {
+        const v = x.versions.find((z) => z.id === y.id);
+        return [y.id, y.name, f(y.all.perWeek), y.all.maxPerDay ?? '–', `${r(y.dev.netR)} (${y.dev.n})`, f(y.dev.t, 1), y.exam.n ? `${r(y.exam.netR)} (${y.exam.n})` : '–',
+          y.untouched.n ? `${r(y.untouched.netR)} (t ${f(y.untouched.t, 1)}, ${y.untouched.n})` : '–', y.shadow.n ? `${r(y.shadow.netR)} (${y.shadow.n})` : '–',
+          Object.entries(y.draws).map(([k, d]) => `${k} ${r(d.exam)}`).join(', '), f(y.all.rMonth), `${f(y.all.worstMonth, 1)}R`, `${f(y.all.maxDD, 1)}R`, f(y.all.pain),
+          inr(y.money.perMonth300), y.money.samePainPerMonth == null ? '–' : `${inr(y.money.samePainPerMonth)} (risk ${inr(y.money.samePainRisk)})`, y.standAside,
+          y.id === x.control ? 'control' : v?.pass ? 'PASS' : 'fail'];
+      })));
+    parts.push('## The rule, version by version\n' + x.versions.map((v) => `- **${v.id}** (${v.pass ? 'PASS' : 'fail'}): ${v.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}`).join('\n'));
+    parts.push('## Intraday R by month\n' + x.table.map((y) => `- ${y.id}: ${Object.entries(y.byMonth).map(([m, v]) => `${m} ${f(v, 1)}R`).join(' · ')}`).join('\n'));
+  }
+  if (it.swing) parts.push(iter19Md(raw, it.swing as unknown as ExportIter19, true).replace('## Swing verdict', '## Swing (iteration 19 on corrected data) verdict'));
+  else parts.push(`## Swing\n${it.swingMissing ?? 'missing'}`);
   return parts.join('\n\n') + '\n';
 }
 
 export function mlToMarkdown(raw: ExportMl): string {
+  if (raw.iter20) return iter20Md(raw, raw.iter20);
   if (raw.iter19) return iter19Md(raw, raw.iter19);
   const ml = relabelSized(raw); // sized versions: money and labels at their own size (lib/ml/sized.ts)
   const out: string[] = [];

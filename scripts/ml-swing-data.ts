@@ -1,13 +1,18 @@
 /**
  * Algo Lab iteration 19, step 1 (.github/workflows/algo-lab-19.yml): daily candles for the swing test (lib/ml/swingJob.ts). The repo is
  * public, so this prints progress only, never the token.
- * Env: RUN_ID, ML_DIR, OVERRIDE, AWS_*, DHAN_CLIENT_ID (optional: the token must belong to this account)
+ * Env: RUN_ID, ML_DIR, OVERRIDE, AWS_*, DHAN_CLIENT_ID (optional: the token must belong to this account), STATUS (iter20),
+ * HANDOFF_BANDS ('true' = a token copy for both intraday band jobs, 'narrow' = for the ₹250-340 job only)
  */
 import { DhanClient, DhanError, clientIdFromToken } from '../lib/dhan';
 import { getChunk, putChunk } from '../lib/book/s3';
 import { RUN_ID, getJson, pendingKey, putJson, type RunStatus } from '../lib/setups/store';
 import { runIter19Data } from '../lib/ml/swingJob';
 import { I19_STATUS_KEY } from '../lib/ml/iter19Meta';
+import { I20_STATUS_KEY } from '../lib/ml/iter20Meta';
+
+/** STATUS=iter20: the same step for iteration 20 (its progress shows on iteration 20's card) */
+const STATUS_KEY = process.env.STATUS === 'iter20' ? I20_STATUS_KEY : I19_STATUS_KEY;
 
 const store = { get: getChunk, put: putChunk };
 
@@ -28,12 +33,13 @@ async function main() {
   const want = process.env.DHAN_CLIENT_ID?.trim();
   if (want && clientIdFromToken(token) !== want) throw new Error('The Dhan token belongs to a different Dhan account than DHAN_CLIENT_ID.');
   // the intraday part's two dataset jobs (scripts/ml-iter18-grid.ts) each read their own copy, and overwrite it on reading
-  if (process.env.HANDOFF_BANDS === 'true') for (const b of ['narrow', 'wide']) await putJson(store, pendingKey(`${runId}-${b}`), { token, at: Date.now() });
-  const prev = await getJson<RunStatus>(store, I19_STATUS_KEY);
+  const hand = process.env.HANDOFF_BANDS === 'true' ? ['narrow', 'wide'] : process.env.HANDOFF_BANDS === 'narrow' ? ['narrow'] : [];
+  for (const b of hand) await putJson(store, pendingKey(`${runId}-${b}`), { token, at: Date.now() });
+  const prev = await getJson<RunStatus>(store, STATUS_KEY);
   const startedAt = prev?.runId === runId ? prev.startedAt : Date.now();
   const r = await runIter19Data(runId, startedAt, {
     store, dhan: new DhanClient({ token }), fetchText, fetchImpl: fetch, dir: process.env.ML_DIR ?? 'ml-data',
-    override: process.env.OVERRIDE === 'true', log: (m) => console.log(m),
+    override: process.env.OVERRIDE === 'true', log: (m) => console.log(m), statusKey: STATUS_KEY,
   });
   console.log(`done: ${r.stocks} stocks, ${r.days} sessions, ${r.rows} stock-days`);
 }
@@ -43,7 +49,7 @@ main().catch(async (e) => {
     ? (e.isAuth ? 'Dhan rejected the token (expired?). Log in again and press Run.' : e.isNoDataPlan ? 'Dhan refused a data request as "no data plan".' : `Dhan error: ${e.message}`) + ` [Dhan replied HTTP ${e.status}${e.code ? ` ${e.code}` : ''}: ${e.message}]`
     : (e as Error)?.message ?? String(e);
   console.error(`failed: ${msg}`);
-  const prev = await getJson<RunStatus>(store, I19_STATUS_KEY).catch(() => undefined);
-  await putJson(store, I19_STATUS_KEY, { runId: process.env.RUN_ID ?? '', state: 'failed', startedAt: prev?.startedAt ?? Date.now(), updatedAt: Date.now(), finishedAt: Date.now(), message: msg } satisfies RunStatus).catch(() => {});
+  const prev = await getJson<RunStatus>(store, STATUS_KEY).catch(() => undefined);
+  await putJson(store, STATUS_KEY, { runId: process.env.RUN_ID ?? '', state: 'failed', startedAt: prev?.startedAt ?? Date.now(), updatedAt: Date.now(), finishedAt: Date.now(), message: msg } satisfies RunStatus).catch(() => {});
   process.exit(1);
 });

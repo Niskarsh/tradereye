@@ -104,13 +104,40 @@ class Data:
             x = np.full((D, S), np.nan, dtype=np.float64)
             x[di, si] = a[:, ci[k]]
             self.f[k] = x
+        self.adjusted = adjust_actions(self.f)
         nc = np.array([np.nan if v is None else v for v in head['nifty']], dtype=float)
         self.nifty = pd.Series(nc).ffill().values
         self.results = head.get('results') or {}
         self.live_months = {m['month']: m['sumR'] for m in head.get('liveMonths') or []}
         self.notes = head.get('notes') or {}
         self.D, self.S = D, S
-        log('days', D, 'stocks', S, 'from', self.dates[0], 'to', self.dates[-1])
+        log('days', D, 'stocks', S, 'from', self.dates[0], 'to', self.dates[-1], 'splits / bonuses evened out', self.adjusted)
+
+
+ACTION_GAP = (0.6, 1.6)  # an overnight jump beyond this (open vs the last close) is a split / bonus / data break, not trading
+
+
+def adjust_actions(f):
+    """Dhan's daily candles are not adjusted for splits and bonuses: a 1:2 split looks like a 50% overnight crash and puts
+    a swing long far through its stop. NSE's price bands never allow a real 40% / 60% overnight move, so every jump beyond
+    ACTION_GAP is treated as a corporate action: all earlier prices are scaled by it (volumes the other way), as an adjusted
+    chart would show them. Returns how many were evened out."""
+    o, h, l, c, v = f['o'], f['h'], f['l'], f['c'], f['v']
+    n = 0
+    for s in range(c.shape[1]):
+        idx = np.flatnonzero(np.isfinite(c[:, s]) & np.isfinite(o[:, s]))
+        if len(idx) < 2:
+            continue
+        r = o[idx[1:], s] / c[idx[:-1], s]
+        for k in np.flatnonzero((r < ACTION_GAP[0]) | (r > ACTION_GAP[1])):
+            t, ratio = idx[k + 1], float(r[k])
+            if not np.isfinite(ratio) or ratio <= 0:
+                continue
+            for x in (o, h, l, c):
+                x[:t, s] *= ratio
+            v[:t, s] /= ratio
+            n += 1
+    return n
 
 
 def indicators(dt):
@@ -482,7 +509,7 @@ def ml_pick(dt, base, pred, y, exit_t):
 
 # ---- the run ------------------------------------------------------------------------------------------------------------
 
-def main(d):
+def main(d, out='i19.json'):
     dt = Data(d)
     ind = indicators(dt)
     res = results_flags(dt)
@@ -608,15 +635,16 @@ def main(d):
         'iter19': {'table': rows, 'verdict': {'pick': pick['id'] if pick else None, 'outcome': 'better' if pick else 'not-better', 'message': msg},
                    'rule': RULE, 'modes': {k: v['name'] for k, v in MODES.items()}, 'exits': EXIT_NAMES, 'setups': SETUP_NAMES,
                    'indexSharpe': idx_sh, 'details': details, 'mlBars': {e: {k: v for k, v in b.items()} for e, b in ml_bars.items()},
-                   'data': {**dt.notes, 'from': str(dt.dates[0]), 'to': str(dt.dates[-1]), 'stocks': dt.S, 'liquidStockDays': int(ind['liquid'].sum()),
+                   'data': {**dt.notes, 'splitsEvenedOut': dt.adjusted, 'from': str(dt.dates[0]), 'to': str(dt.dates[-1]), 'stocks': dt.S, 'liquidStockDays': int(ind['liquid'].sum()),
                             'resultsDays': int(res.sum()), 'liveMonths': len(live), 'mlCandidates': int(len(base))},
                    'periods': {'untouched': f'to {UNTOUCHED_TO}', 'decide': f'{DECIDE_FROM} to {EXAM_FROM} (not incl.)', 'exam': f'{EXAM_FROM} to {SHADOW_FROM} (not incl.)', 'shadow': f'from {SHADOW_FROM}'},
                    'assumptions': ['Survivorship: only stocks listed today are in the data; delisted stocks are missing, which flatters longs.',
                                    'MTF: every liquid stock assumed MTF-eligible at 4×; ₹20 per order assumed for MTF brokerage / pledge; interest 0.0342% a calendar day on the funded 75%.',
                                    'Fixed capital: ₹20,000 (and ₹25 lakh) is not compounded; ₹ a month is on that capital.',
-                                   'A stock that does not trade on a day: nothing happens that day. A trade still open when the data ends is left out.']},
+                                   'A stock that does not trade on a day: nothing happens that day. A trade still open when the data ends is left out.',
+                                   'Splits and bonuses: Dhan\'s daily candles are not adjusted, so an overnight jump beyond 40% down / 60% up is treated as one and earlier prices are scaled to match.']},
     }
-    json.dump(result, open(os.path.join(d, 'i19.json'), 'w'))
+    json.dump(result, open(os.path.join(d, out), 'w'))
 
 
 if __name__ == '__main__':
