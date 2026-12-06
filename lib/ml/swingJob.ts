@@ -1,4 +1,4 @@
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DhanError, parseScripMaster, SCRIP_MASTER_URL, type Candles, type DhanClient } from '../dhan';
 import { joinCandles } from '../candles/store';
@@ -113,6 +113,7 @@ export async function runIter19Data(runId: string, startedAt: number, deps: I19D
   nifty.t.forEach((t, i) => { const k = dayIx.get(dateOf(t)); if (k !== undefined) niftyClose[k] = nifty.c[i]; });
   log(`Nifty 500: ${dates.length} sessions, ${dates[0]} to ${dates.at(-1)}`);
 
+  mkdirSync(deps.dir, { recursive: true }); // the job's data folder does not exist on a fresh GitHub runner
   writeFileSync(join(deps.dir, 'daily.bin'), new Uint8Array(0));
   const symbols: string[] = [];
   let rows = 0, failed = 0;

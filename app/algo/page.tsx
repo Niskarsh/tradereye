@@ -2,11 +2,9 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Card, pct, rr } from '@/components/setups/parts';
-import { Iter17RunCard } from '@/components/algo/Iter17RunCard';
 import { Iter17Card, type Iter17 } from '@/components/algo/Iter17Card';
-import { Iter18RunCard } from '@/components/algo/Iter18RunCard';
 import { Iter18Card, type Iter18 } from '@/components/algo/Iter18Card';
-import { Iter19RunCard } from '@/components/algo/Iter19RunCard';
+import { RunIterationCard } from '@/components/algo/RunIterationCard';
 import { Iter19Card, type Iter19 } from '@/components/algo/Iter19Card';
 import type { WideBlock, WideCell, WideLiquid } from '@/lib/ml/wide';
 import { exportFileName, mlToMarkdown, type ExportMl } from '@/lib/ml/exportMd';
@@ -837,9 +835,7 @@ export default function AlgoPage() {
         </header>
         {(history.length > 0 || live) && <Picker history={history} live={live} ml={ml} run={run ?? ''} open={open} />}
         {ml && <div className="flex justify-end"><DownloadResults ml={ml} /></div>}
-        <Iter19RunCard onDone={() => setReload((n) => n + 1)} />
-        <Iter18RunCard onDone={() => setReload((n) => n + 1)} />
-        <Iter17RunCard onDone={() => setReload((n) => n + 1)} />
+        <RunIterationCard onDone={() => setReload((n) => n + 1)} />
         {err && <p className="text-xs text-data-red-text">{err}</p>}
         {ml === undefined && !err && <p className="flex items-center gap-2 text-xs text-ink-3"><Loader2 className="h-4 w-4 animate-spin" />Loading…</p>}
         {ml === null && <Card title="No results yet" sub="Made by the backtest run: press Re-run on My Analysis → My Setups. The model step adds about an hour after the backtest."><span /></Card>}

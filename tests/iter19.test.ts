@@ -45,3 +45,25 @@ test('iter19: the downloaded Markdown is its own swing report', async () => {
   for (const s of ['# Algo Lab iteration 19', 'Breakout passes', '| B20-time10 |', '₹900', '✓ t 2.5+', '– untouched', '2024-01 ₹1,200', 'Survivorship', '## Intraday', 'Neither entry fix beats Algo Live', '| N955 |', 'control', '2026-07 8.0R', 'Did not finish: ₹250–1000', '## Swing verdict']) assert.ok(md.includes(s), s);
   assert.ok(!md.includes('moments'), 'no intraday wording');
 });
+
+test('iter19: the data step creates its folder itself (a fresh GitHub runner has no ml-data/) and writes daily.bin + daily.json', async () => {
+  const { mkdtempSync, existsSync, statSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { runIter19Data } = await import('../lib/ml/swingJob');
+  const files = new Map<string, Uint8Array>();
+  const store = { get: async (k: string) => files.get(k), put: async (k: string, b: Uint8Array) => { files.set(k, b); } };
+  const csv = 'SEM_EXM_EXCH_ID,SEM_SEGMENT,SEM_SMST_SECURITY_ID,SEM_INSTRUMENT_NAME,SEM_TRADING_SYMBOL,SEM_SERIES\nNSE,E,11,EQUITY,AAA,EQ\nNSE,E,22,EQUITY,BBB,EQ\n';
+  const start = Date.parse('2024-01-01T04:00:00Z') / 1000;
+  const daily = async () => {
+    const d = { t: [] as number[], o: [] as number[], h: [] as number[], l: [] as number[], c: [] as number[], v: [] as number[] };
+    for (let i = 0; i < 600; i++) { d.t.push(start + i * 86400); d.o.push(300); d.h.push(303); d.l.push(297); d.c.push(300); d.v.push(4e6); }
+    return d;
+  };
+  const dir = join(mkdtempSync(join(tmpdir(), 'i19-')), 'ml-data'); // does not exist yet
+  assert.ok(!existsSync(dir));
+  let t = Date.parse('2026-12-06T20:00:00+05:30');
+  const r = await runIter19Data('r', t, { store, dhan: { daily }, fetchText: async () => csv, dir, now: () => (t += 1), minGapMs: 0, results: false });
+  assert.equal(r.stocks, 2);
+  assert.ok(statSync(join(dir, 'daily.bin')).size > 0 && existsSync(join(dir, 'daily.json')));
+});
