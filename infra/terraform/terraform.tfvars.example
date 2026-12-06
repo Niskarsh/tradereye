@@ -6,3 +6,4 @@ cron_secret     = "same value as CRON_SECRET in Vercel"
 # aws_profile           = "tradereye-tf"
 # medium_collector_rate = "rate(3 hours)"
 # ec2_region            = "ap-south-1"   # only if the Trade Assistant machine is in another region
+my_ip_cidr      = "203.0.113.7/32"   # your IP (curl -s ifconfig.me) for SSH into the tradereye machine

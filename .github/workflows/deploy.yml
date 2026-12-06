@@ -1,0 +1,90 @@
+# Deploys tradereye to its EC2 machine when main changes, like Vercel used to.
+# GitHub -> AWS Systems Manager -> the machine runs the fixed "tradereye-deploy" document (infra/terraform/tradereye-deploy.tf),
+# which pulls main and runs scripts/deploy-ec2.sh. No SSH, no open port.
+#
+# Market hours: a deploy briefly breaks the running app and restarts it, so it is refused Mon-Fri 09:00-15:30 IST.
+# A merge in that window fails here on purpose (red X): run this workflow again after 15:30 (Actions > Deploy tradereye >
+# Run workflow). The "force" box deploys anyway, for emergencies only.
+#
+# The repo is public, so this log is public: it prints only the build's last lines, never the environment.
+name: Deploy tradereye
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'infra/**'
+      - '**/*.md'
+      - '.github/**'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Deploy even during market hours (Mon-Fri 09:00-15:30 IST). Emergencies only.
+        required: false
+        type: boolean
+        default: false
+
+# one deploy at a time; a newer merge waits for the running one instead of cutting it off
+concurrency:
+  group: deploy-tradereye
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Market-hours guard
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          dow=$(TZ=Asia/Kolkata date +%u)
+          hm=$((10#$(TZ=Asia/Kolkata date +%H%M)))
+          echo "Now: $(TZ=Asia/Kolkata date '+%a %H:%M') IST"
+          if [ "$dow" -le 5 ] && [ "$hm" -ge 900 ] && [ "$hm" -le 1530 ]; then
+            if [ "$FORCE" = "true" ]; then
+              echo "::warning::Market hours, deploying anyway (force)."
+            else
+              echo "::error::Market hours (Mon-Fri 09:00-15:30 IST): not deploying. Run this workflow again after 15:30."
+              exit 1
+            fi
+          fi
+
+      - name: Deploy on the machine (AWS Systems Manager)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.DEPLOY_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.DEPLOY_AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+          INSTANCE_ID: ${{ secrets.TRADEREYE_INSTANCE_ID }}
+        run: |
+          set -euo pipefail
+          id=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name tradereye-deploy \
+            --comment "deploy ${GITHUB_SHA::7}" \
+            --query Command.CommandId --output text)
+          echo "Systems Manager command $id sent; the build takes 5-10 minutes"
+
+          status=Pending
+          while :; do
+            sleep 20
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            echo "$(date -u +%H:%M:%S) $status"
+            case "$status" in Pending|InProgress|Delayed) ;; *) break ;; esac
+          done
+
+          echo "----- last lines from the machine -----"
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+            --query StandardOutputContent --output text | tail -n 25
+          if [ "$status" != "Success" ]; then
+            echo "----- errors -----"
+            aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+              --query StandardErrorContent --output text | tail -n 25
+            echo "::error::Deploy ended with $status. On the machine: pm2 logs tradereye --lines 50"
+            exit 1
+          fi

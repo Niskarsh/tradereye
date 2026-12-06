@@ -8,8 +8,12 @@ Vercel hides sensitive values once saved (they cannot be read back). Keep a copy
 if a value is lost, make a new one and set it in every place listed here.
 
 ## Where values are set
+Since Dec 2026 tradereye runs on its own EC2 machine (docs/hosting.md), not Vercel. The app's variables below are the same;
+where this file says "Vercel", the values now live in `~/tradereye/.env.local` on that machine.
+
 | Place | How to change it |
 |---|---|
+| **tradereye machine** (EC2, `~/tradereye/.env.local`) | SSH in, edit the file, then `pm2 restart tradereye` (`NEXT_PUBLIC_*` need a deploy: `~/deploy.sh`) |
 | **Vercel** (tradereye app) | Project → Settings → Environment Variables, then **Redeploy** (values only apply to new deployments) |
 | **GitHub Actions secrets** (repo Niskarsh/tradereye) | Settings → Secrets and variables → Actions |
 | **Terraform** (`infra/terraform/terraform.tfvars`, local, not committed) | edit, then `terraform apply` (puts it into AWS, e.g. a Lambda's environment) |
@@ -65,6 +69,9 @@ Secret = must never be committed, logged or shared. "Read by" lists the code tha
 | `AWS_REGION` | same | Vercel `AWS_REGION` |
 | `S3_BUCKET` | same (passed to jobs as `BUCKET` / `AWS_S3_BUCKET_NAME`) | Vercel `AWS_S3_BUCKET_NAME` |
 | `DHAN_CLIENT_ID` | `setups-backtest.yml` | Vercel `DHAN_CLIENT_ID` |
+| `DEPLOY_AWS_ACCESS_KEY_ID`, `DEPLOY_AWS_SECRET_ACCESS_KEY` | `deploy.yml` | key of IAM user `tradereye-deployer` (`infra/terraform/tradereye-deploy.tf`): may only run the `tradereye-deploy` document on the tradereye machine. Made with `aws iam create-access-key --user-name tradereye-deployer`; lives only here. Rotate: new key, update both secrets, delete the old key |
+| `TRADEREYE_INSTANCE_ID` | `deploy.yml` (not secret, kept out of the public log) | `terraform output tradereye_app_instance_id` |
+| `AWS_REGION` | also `deploy.yml` | the region of the tradereye machine (the bucket's) |
 
 Set inside the workflows, not secrets: `RUN_ID` (from the Re-run button), `ML_DIR`, `ML_FROM`, `SETUPS_ONLY`, `BUCKET`.
 
@@ -72,6 +79,7 @@ Set inside the workflows, not secrets: `RUN_ID` (from the Re-run button), `ML_DI
 | Variable | Secret | Goes to |
 |---|---|---|
 | `region`, `bucket`, `vercel_iam_user` | no | which region / bucket / IAM user Terraform manages |
+| `my_ip_cidr` | no | your own IP (`/32`), the only address allowed to SSH into the tradereye machine (`tradereye-app.tf`) |
 | `cron_secret` | yes | env `CRON_SECRET` of Lambda `tradereye-social-timer` (must equal Vercel's) |
 | `aws_profile`, `ec2_region`, `medium_collector_rate` | no | optional |
 

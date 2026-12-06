@@ -10,6 +10,8 @@ not in the console.
 | `social-timer.tf` | the Instagram timer: Lambda (code `../social-timer/index.mjs`), its role, logs, and the role Scheduler uses |
 | `medium-collector.tf` | the Medium trend radar collector: Lambda (code `../medium-collector/index.mjs`), roles, logs, schedule |
 | `trade-assistant.tf` | the Trade Assistant EC2 machine, its security group and Elastic IP (the Dhan-whitelisted IP) |
+| `tradereye-app.tf` | the tradereye app machine (t4g.small) and its security group (SSH from `my_ip_cidr` only); first boot: `../tradereye-app/bootstrap.sh` |
+| `tradereye-deploy.tf` | automatic deploys: the machine's Systems Manager role, the `tradereye-deploy` command document, IAM user `tradereye-deployer` (GitHub Actions) |
 
 Never managed here: access keys (Terraform never holds a secret key), the Instagram timer's one-time wake-ups
 (`tr-ig-...`, tradereye creates and deletes them), and the state bucket itself.
