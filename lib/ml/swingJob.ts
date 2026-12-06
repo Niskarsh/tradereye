@@ -39,6 +39,8 @@ export interface I19Deps {
   override?: boolean;
   /** NSE's results calendar (skipped in tests) */
   results?: boolean;
+  /** where progress goes (iteration 20 re-runs this step on its own card) */
+  statusKey?: string;
 }
 
 async function pool<T>(items: T[], n: number, fn: (x: T, i: number) => Promise<void>) {
@@ -56,6 +58,18 @@ export function chunks(from: string, to: string): [string, string][] {
     const endY = `${y + 3}-12-31`;
     out.push([a, endY < to ? endY : to]);
     if (endY >= to) break;
+  }
+  return out;
+}
+
+/** the candles of one piece that fall inside it (IST dates, a day of slack each side); `drop` counts the rest */
+export function inPiece(c: Candles, from: string, to: string, drop: () => void = () => {}): Candles {
+  const lo = Date.parse(`${from}T00:00:00Z`) - DAY, hi = Date.parse(`${to}T00:00:00Z`) + 2 * DAY;
+  const out: Candles = { t: [], o: [], h: [], l: [], c: [], v: [] };
+  for (let i = 0; i < c.t.length; i++) {
+    const ms = Date.parse(`${dateOf(c.t[i])}T00:00:00Z`);
+    if (ms < lo || ms > hi) { drop(); continue; }
+    out.t.push(c.t[i]); out.o.push(c.o[i]); out.h.push(c.h[i]); out.l.push(c.l[i]); out.c.push(c.c[i]); out.v.push(c.v[i]);
   }
   return out;
 }
@@ -91,7 +105,7 @@ export async function runIter19Data(runId: string, startedAt: number, deps: I19D
   const status = async (phase: string, done?: number, total?: number, force = false) => {
     if (!force && now() - lastStatus < 5000) return;
     lastStatus = now();
-    await putJson(deps.store, I19_STATUS_KEY, { runId, state: 'running', phase, done, total, startedAt, updatedAt: now() } satisfies RunStatus);
+    await putJson(deps.store, deps.statusKey ?? I19_STATUS_KEY, { runId, state: 'running', phase, done, total, startedAt, updatedAt: now() } satisfies RunStatus);
   };
 
   await status('Reading the NSE equity list', undefined, undefined, true);
@@ -100,14 +114,29 @@ export async function runIter19Data(runId: string, startedAt: number, deps: I19D
   const universe = [...parseScripMaster(csv).entries()].filter(([s, id]) => id && !etfs.has(s) && (!deps.onlySymbols || deps.onlySymbols.includes(s))).map(([symbol, securityId]) => ({ symbol, securityId }));
   const today = new Date(now() + IST).toISOString().slice(0, 10);
   const ranges = chunks(I19_FROM, today);
-  const daily = async (securityId: string, segment: string, instrument: string) => {
+  // one stock's candles, piece by piece. A piece Dhan refuses (a stock listed later has no 2015-2018 candles) is skipped,
+  // not the whole stock (iteration 19 lost 1,064 stocks that way); a candle outside the piece asked for is dropped (a wrong
+  // date must never land in another year: iteration 19's 2015-2018 candles came back dated 2025-2028)
+  let piecesSkipped = 0, outside = 0;
+  const daily = async (securityId: string, segment: string, instrument: string, strict = false) => {
     const parts: Candles[] = [];
-    for (const [a, b] of ranges) parts.push(await dhanCall(() => deps.dhan.daily({ securityId, segment, instrument, from: a, to: new Date(Date.parse(`${b}T00:00:00Z`) + DAY).toISOString().slice(0, 10) })));
+    for (const [a, b] of ranges) {
+      let c: Candles;
+      try { c = await dhanCall(() => deps.dhan.daily({ securityId, segment, instrument, from: a, to: new Date(Date.parse(`${b}T00:00:00Z`) + DAY).toISOString().slice(0, 10) })); }
+      catch (e) {
+        if (strict || e instanceof LiveWindowError || !(e instanceof DhanError) || e.isAuth || e.isNoDataPlan || e.isRateLimited) throw e;
+        piecesSkipped++;
+        continue;
+      }
+      parts.push(inPiece(c, a, b, () => outside++));
+    }
     return joinCandles(parts);
   };
-  const nifty = await daily(NIFTY500.securityId, NIFTY500.segment, NIFTY500.instrument);
+  const nifty = await daily(NIFTY500.securityId, NIFTY500.segment, NIFTY500.instrument, true);
   const dates = [...new Set(nifty.t.map(dateOf))].sort();
   if (dates.length < 500) throw new Error(`Dhan returned only ${dates.length} Nifty 500 daily candles.`);
+  if (dates.at(-1)! > today) throw new Error(`Nifty 500 candles dated after today (${dates.at(-1)}): the dates are wrong, nothing was tested.`);
+  if (dates[0] > `${I19_FROM.slice(0, 4)}-03-31`) log(`note: Nifty 500 candles start only on ${dates[0]} (asked from ${I19_FROM}): the untouched years will be short`);
   const dayIx = new Map(dates.map((d, i) => [d, i]));
   const niftyClose: (number | null)[] = dates.map(() => null);
   nifty.t.forEach((t, i) => { const k = dayIx.get(dateOf(t)); if (k !== undefined) niftyClose[k] = nifty.c[i]; });
@@ -138,7 +167,7 @@ export async function runIter19Data(runId: string, startedAt: number, deps: I19D
   log(`daily candles: ${symbols.length} stocks, ${rows} stock-days (${failed} stocks failed)`);
 
   // results days: NSE's board-meeting calendar (often refuses cloud machines: then the results setup is left out)
-  const notes: Record<string, unknown> = { stocksFailed: failed };
+  const notes: Record<string, unknown> = { stocksFailed: failed, piecesSkipped, candlesOutsidePiece: outside };
   let results: Record<string, string[]> = {};
   if (deps.results !== false) {
     await status('Results days: NSE\'s board-meeting calendar', undefined, undefined, true);
@@ -152,6 +181,6 @@ export async function runIter19Data(runId: string, startedAt: number, deps: I19D
   const live = await liveMonths(deps.store);
   notes.liveMonths = live.length;
   writeFileSync(join(deps.dir, 'daily.json'), JSON.stringify({ v: 1, cols: DAILY_COLS, symbols, dates, nifty: niftyClose, results, liveMonths: live, notes }));
-  await putJson(deps.store, I19_STATUS_KEY, { runId, state: 'running', phase: `Testing 48 swing versions on ${symbols.length} stocks (about 2–3 hours)`, startedAt, updatedAt: now() } satisfies RunStatus);
+  await putJson(deps.store, deps.statusKey ?? I19_STATUS_KEY, { runId, state: 'running', phase: `Testing 48 swing versions on ${symbols.length} stocks (about 2–3 hours)`, startedAt, updatedAt: now() } satisfies RunStatus);
   return { stocks: symbols.length, days: dates.length, rows };
 }

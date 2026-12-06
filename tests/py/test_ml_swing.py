@@ -190,6 +190,20 @@ def run(planted):
         return json.load(open(os.path.join(d, 'i19.json')))
 
 
+def check_splits():
+    """a 1:2 split (a 50% overnight drop) and a data jump are evened out; a real 15% gap is left alone"""
+    D = 6
+    o = np.array([[100, 100], [101, 100], [51, 100], [52, 85], [52, 86], [53, 86]], float)
+    c = np.array([[100, 100], [102, 100], [51.5, 100], [52, 86], [53, 86], [53, 86]], float)
+    f = {'o': o.copy(), 'h': c + 1, 'l': c - 1, 'c': c.copy(), 'v': np.full((D, 2), 1000.0)}
+    n = sw.adjust_actions(f)
+    assert n == 1, n
+    assert abs(f['c'][1, 0] - 102 * 51 / 102) < 1e-9 and f['c'][2, 0] == 51.5  # earlier prices scaled, later untouched
+    assert abs(f['v'][0, 0] - 1000 * 102 / 51) < 1e-6  # volume the other way
+    assert (f['c'][:, 1] == c[:, 1]).all()  # the 15% gap in the second stock is trading, not an action
+    print('splits: ok')
+
+
 def check_whole_run():
     res = run(True)
     it = res['iter19']
@@ -214,4 +228,5 @@ if __name__ == '__main__':
     check_empty()
     check_portfolio()
     check_no_lookahead()
+    check_splits()
     check_whole_run()

@@ -39,6 +39,7 @@ target ¾, out by 15:15). "Earlier" is the months before May 2026; "exam" is May
 | 17 | Back to iteration 10 (F as live, real fills) as the control A, against B learning from losses (veto + early exit after candle 1-3, lessons gated by four checks), C chart structures (sweep, FVG, BOS/CHoCH, flip, supply; plus a random-lines twin), D results days + sector, in every combination (B, C, D, B+C, B+D, C+D, B+C+D), each with break-even after costs at 80% / 90%. Own workflow (algo-lab-17.yml), Run button on Algo Lab | | | | | | | to run |
 | 18 | F's entries (iteration 10's recipe) on ₹250–340 (iteration 10 itself) and ₹250–1000 (iteration 12's universe), each on every stock (A), its wider-range half (T) and narrower-range half (N), with dynamic exits: every 10 min in a trade (1-minute data) an exit model may exit, move to break-even after costs or trail the stop, from the trade's state and volume-price facts (effort vs result, climax, volume with vs against, dry-up, pressure, VWAP, heaviest-volume price); X vs X0 (no volume-price) vs random exits; a learning curve by half-year. Own workflow (algo-lab-18.yml), Run button on Algo Lab | | | | | | | to run |
 | 19 | Two parts. Intraday: Algo Live's strategy with entries only until 09:55, on ₹250–1000, and both, judged only on the exam + untouched months and the draws (the ideas came from the decide months of iterations 12 and 18). Swing: a second engine, swing longs in cash delivery on daily candles of every liquid NSE stock since 2015 (turnover ₹5 crore+, price ₹100+). Setups: pullback in an uptrend, 20/55-day breakout on 1.5× volume, relative strength (weekly), results-day gap on 2× volume, an ML pick among them; exits: stop 2× daily range with a 2R target / a 10-day-low trail / out after 5 or 10 days; with / without a Nifty 500 > 50-day filter (48 versions). Judged at ₹20,000 cash, 3 positions; also MTF 4× and ₹25 lakh. Controls: random entries, holding the Nifty 500, correlation with Algo Live. Own workflow (algo-lab-19.yml), Run button on Algo Lab | | | | | | | to run |
+| 20 | Back to iteration 10, is selectivity the answer? Algo Live as now (N1055) against stricter bars set on the 3 months before (S5 ≈ 5 a week, S3 ≈ 3 a week; at most 2 a day; never first-come), each also with a month stop at −4R (+M4) and sitting out the week after a −3R week (+W3); a score check (N1055's trades in fifths by score ÷ bar, judged on unseen months); judged by R per R of deepest drawdown, exam, untouched and 5 draws. Swing: iteration 19 re-run on corrected data (iteration 19's 2015–2018 daily candles had come back dated 2025–2028: every swing number there is void). Own workflow (algo-lab-20.yml), Run button on Algo Lab | | | | | | | to run |
 
 Iterations 5–6 shorts (reversal: fading a failed morning pop): mostly at 09:35, in volatile stocks that ran up over 5 and 20 days, made the day's high in
 the first 20 minutes and are already 1.6 ATR below it.
@@ -70,3 +71,20 @@ answers, and Algo Live's month-by-month result (iteration 18's A340_S) for the c
 every setup, exit and filter through a portfolio of at most 3 positions at ₹20,000 (and MTF / ₹25 lakh), against random entries
 and the Nifty 500, and applies the rule fixed before the run. Periods: untouched to 2017, decide 2018 to Apr 2026, exam May-Oct
 2026, shadow from Nov 2026. Survivorship (only stocks listed today) flatters longs: the bar is higher for it.
+
+Iteration 19's swing numbers are void. `epochOffset` (lib/dhan.ts) guessed the timestamp epoch from "the last ~6 years", so
+daily candles from 2015–2018 (Unix stamps older than that) were read as 1980-based and moved exactly 10 years forward, on top
+of the real 2025–2028 calendar; the run's data said "2019-01-01 to 2028-12-30". Dhan calls now pass the window they asked for
+and the offset must land the first candle inside it; the swing data job also drops any candle outside the piece it asked for,
+skips a refused 4-year piece instead of the whole stock (iteration 19 lost 1,064 stocks), stops if the Nifty 500 has dates after
+today, and `scripts/ml_swing.py` evens out splits / bonuses (an overnight jump beyond −40% / +60%: Dhan's daily candles are not
+adjusted).
+
+Iteration 20 (research only; `.github/workflows/algo-lab-20.yml`, Run button on Algo Lab): the swing data job
+(`scripts/ml-swing-data.ts` with STATUS=iter20, HANDOFF_BANDS=narrow) hands the ₹250–340 dataset job its token copy, then
+`scripts/ml_iter20.py <dir> swing` runs iteration 19's swing test unchanged on the corrected data. Intraday: iteration 18's
+narrow dataset (`scripts/ml-iter18-grid.ts`, BAND=narrow, STATUS=iter20; its rows are the normal backtest's, so iteration 10's),
+`scripts/ml_iter20.py <dir> <main|seed2..5>` runs N1055, S5 and S3 on one shared set of models per draw (only the bar differs;
+`choose_bar` is replaced in that script so a strict bar needs 20 / 15 trades on its bar months rather than 30), and
+`... merge` applies the vetoes to each draw's trade list, the score check and the rule. `ml_walkforward.py` is not changed.
+`scripts/ml-iter20-upload.ts` files both parts as one iteration (`lib/ml/iter20.ts`); either part may be missing.

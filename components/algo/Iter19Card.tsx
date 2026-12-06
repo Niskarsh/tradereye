@@ -33,7 +33,8 @@ const fx = (x: number | null | undefined, d = 1) => (x == null || !Number.isFini
 const inr = (x: number | null | undefined) => (x == null ? '–' : `₹${Math.round(x).toLocaleString('en-IN')}`);
 const KIND: Record<string, string> = { '-1': 'stop', '1': 'target', '0': 'time' };
 
-export function Iter19Card({ it }: { it: Iter19 }) {
+/** swingOnly: only the swing cards (iteration 20 re-runs the swing test and shows them under its own title) */
+export function Iter19Card({ it, swingOnly = false, titlePrefix = 'Iteration 19, swing' }: { it: Iter19; swingOnly?: boolean; titlePrefix?: string }) {
   const [open, setOpen] = useState<string>(it.verdict.pick ?? '');
   const v = it.verdict;
   const sel = it.table.find((r) => r.id === open);
@@ -41,7 +42,7 @@ export function Iter19Card({ it }: { it: Iter19 }) {
   const intra = it.intraday;
   return (
     <>
-      <Card title="Iteration 19, intraday: entry fixes for Algo Live" sub="Algo Live's strategy as now, entries only until 09:55, the ₹250–1000 band, and both. Both ideas were found on the decide months, so only the exam months (May–Oct 2026), the untouched months (Jan–Sep 2022) and the 5 training draws judge them.">
+      {!swingOnly && <Card title="Iteration 19, intraday: entry fixes for Algo Live" sub="Algo Live's strategy as now, entries only until 09:55, the ₹250–1000 band, and both. Both ideas were found on the decide months, so only the exam months (May–Oct 2026), the untouched months (Jan–Sep 2022) and the 5 training draws judge them.">
         {!intra && <p className="text-xs text-data-red-text">The intraday part {it.intradayMissing ?? 'is missing'}.</p>}
         {intra && (
           <>
@@ -72,9 +73,9 @@ export function Iter19Card({ it }: { it: Iter19 }) {
             <ul className="mt-1 space-y-0.5 text-[11px] text-ink-2">{intra.versions.map((x) => <li key={x.id}><b>{x.name}</b>: {x.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}</li>)}</ul>
           </>
         )}
-      </Card>
+      </Card>}
 
-      <Card title="Iteration 19, swing: a second engine, swing longs" sub={`Held for days in cash delivery, bought at the next open, Dhan's delivery charges. Decide months ${it.periods.decide}; judged at ${it.modes.cash}. Algo Live is not affected by this run.`}>
+      <Card title={`${titlePrefix}: a second engine, swing longs`} sub={`Held for days in cash delivery, bought at the next open, Dhan's delivery charges. Decide months ${it.periods.decide}; judged at ${it.modes.cash}. Algo Live is not affected by this run.`}>
         <p className={`text-sm font-bold ${v.outcome === 'better' ? 'text-data-green' : 'text-data-red-text'}`}>{v.message}</p>
         {setups.map((setup) => (
           <div key={setup} className="mt-2 overflow-x-auto">
