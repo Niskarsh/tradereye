@@ -1,0 +1,29 @@
+# One-off check, runs only on pushes to its own branch (never merged): does iteration 10's monthly bar predict the month?
+name: Check bar vs month
+on:
+  push:
+    branches: [fix-claude-check-bar]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [main, seed2, seed3, seed4, seed5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: grid-i20
+          path: ml-data
+          run-id: 47715486629
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet numpy pandas scikit-learn
+      - run: python scripts/check_bar.py ml-data ${{ matrix.shard }}
