@@ -22,8 +22,26 @@ The strategy iteration 10 picked, traded with real money; from Dec 2026 the page
     backtest's.
   - `model.ts`: ranks across the list and the model's prediction.
   - The picks: clear the bar, not vetoed, at most 2 a day, stronger first.
-- **The page** (My Analysis → Live Trading → **Algo Live**, `/algo/live`): drives the closes while it is open. It has
-  the arm switch, the vetoes, the orders and a square-off button.
+- **The live-feed engine** (`runner.ts`, from 8 Dec 2026; on 8 Dec a close took 68 s from candle to order and SWANCORP
+  filled ₹1.78 below the close its stop and target were priced from):
+  - The page hands it the Dhan token (on opening, then every 30 s; memory only). From then on it runs the day on the
+    server, page open or not.
+  - 09:05–11:05: one Dhan market-feed socket for the day list and Nifty (Dhan allows 5 per account: the order-book
+    recorder uses 2, Charts 1). Every packet goes into 1-minute candles (`liveBars.ts`).
+  - Meanwhile, slowly (a round of the list every ~9 minutes), Dhan's own minute candles. At a close, every minute they
+    cover is Dhan's own; the feed fills only the minutes since. A stock whose minutes neither covers (the feed was
+    down) is fetched at the close.
+  - 0.3 s after each close: facts (gridDay, facts only for that slot; the past-sessions part kept from close to close:
+    ~3 s for 200 stocks became ~0.06 s, `tests/factsOnly.test.ts` proves the facts are the same numbers), the model,
+    the picks, the orders (`close.ts`, shared with the page's tick; a close is decided once).
+  - The entry never chases (`NO_CHASE_ADR`): a LIMIT, immediate-or-cancel, a tenth of the usual daily range below the
+    close. A short sells there or higher, or not at all; an unfilled entry frees its place.
+  - The log says how long after the close each order went out. After 11:05, **feed parity**: the feed's minutes against
+    Dhan's own candles (`setups/live/<date>/feed-parity.json`, one line in the log). If the feed's minutes drift from
+    Dhan's, the model is seeing slightly different data from what it learned on: check this line.
+- **The page** (My Analysis → Live Trading → **Algo Live**, `/algo/live`): the arm switch, the vetoes, the orders, a
+  square-off button, and the engine's status line. It runs a close itself (the old way, about a minute late) only when
+  the engine is not live.
 - **trading-scaler** (EC2, fixed IP; its `BOT.md`):
   - Places the orders as Dhan super orders (market entry, stop and target with it) and enforces its own guards: 2 a
     day, never the same order twice, 09:30–11:05 only, at most ₹75,000 a position.
@@ -53,10 +71,12 @@ The strategy iteration 10 picked, traded with real money; from Dec 2026 the page
 2. **09:25**: the shortlist appears on its own. Veto anything you don't want shorted (tick its box). A veto holds for
    the day.
 3. **Arm** before 09:35 if you want the bot to trade. Not armed, it only shows what it would do.
-4. **09:35–10:55**: each close runs 6 seconds after it.
-   - A pick is sent within 4 minutes of its close or not at all.
-   - At most 2 trades a day; a rejected order frees its place.
-   - Keep the page open (a background tab is fine).
+4. **09:35–10:55**: the engine decides each close about a second after it (the status line under Check
+   trading-scaler says "Live-feed engine: live" and how long the last close took).
+   - A pick is sent within 4 minutes of its close or not at all, at the no-chase price or better.
+   - At most 2 trades a day; a rejected or unfilled order frees its place.
+   - Open the page once in the morning (that hands the engine the token). If the engine is not live, the page runs the
+     closes itself, so keep it open then.
 5. **15:15**: trading-scaler closes whatever is still open. The page does it again at 15:16 if it is open. **Square
    off now** closes everything at once.
 

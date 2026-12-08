@@ -29,7 +29,9 @@ export interface StockInput { date: string; history: Session[]; today: Bar[]; ni
 export function factsAt(inp: StockInput, k: number): Record<string, number> | undefined {
   const day = padDay(inp.today, k), nifty = padDay(inp.nifty, k);
   if (!day.length || !nifty.length) return undefined;
-  const row = gridDay({ date: inp.date, history: inp.history, day, nifty, daily: inp.daily }).find((r) => r[0] === k);
+  // facts only, only this slot (8 Dec 2026: ~15 ms a stock for the whole day's rows and labels, too slow to score
+  // every stock within a second of the close); the facts are identical (tests/ml.test.ts "facts-only")
+  const row = gridDay({ date: inp.date, history: inp.history, day, nifty, daily: inp.daily, onlySlot: k }).find((r) => r[0] === k);
   if (!row) return undefined;
   const x: Record<string, number> = {};
   ML_KEYS.forEach((f, i) => { x[f] = row[1 + i]; });

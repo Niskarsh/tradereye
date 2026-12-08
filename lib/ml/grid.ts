@@ -201,7 +201,63 @@ export function stopSlip(day: NonNullable<ReturnType<typeof toSlots>>, s: number
 export const WIDE_REF_PRICE = 340, WIDE_LAST_SLOT = 100;
 export const wideVol = (avgVol: number, prevClose: number) => avgVol * Math.max(1, prevClose / WIDE_REF_PRICE);
 
-export interface GridInput { date: string; history: Session[]; day: Bar[]; nifty: Bar[]; daily: Candles; riskInr?: number; pocRows?: number; wide?: boolean }
+export interface GridInput {
+  date: string; history: Session[]; day: Bar[]; nifty: Bar[]; daily: Candles; riskInr?: number; pocRows?: number; wide?: boolean;
+  /**
+   * (Algo Live, 8 Dec 2026) only the row at this slot, facts only: the rows before it are skipped, the loop stops after it,
+   * and the labels (what trades would have made, which need the rest of the day) are NaN. The facts are the same
+   * numbers either way (tests/ml.test.ts "facts-only"): every running value is still updated minute by minute.
+   */
+  onlySlot?: number;
+}
+
+/** what gridDay works out from the stock's past sessions alone (nothing of today) */
+interface Pre {
+  hist: Session[]; atr: Atr; ema10: Ema; ema5: Ema; priors: number[][]; pva: ReturnType<typeof valueArea> | undefined; medBase: number[];
+  /** the last 20 sessions as minute slots (only full days count for the habits) */
+  past: NonNullable<ReturnType<typeof toSlots>>[];
+}
+function buildPre(inp: GridInput, rows: number): Pre {
+  const hist = inp.history.filter((s) => s.date < inp.date && s.bars.length).slice(-20);
+  const atr = new Atr(), ema10 = new Ema(200), ema5 = new Ema(200);
+  for (const b of tenMinuteBars(hist)) { atr.push(b); ema10.push(b.c); }
+  for (const b of nMinuteBars(hist, 5)) ema5.push(b.c);
+  const priors = hist.slice(-10).map((s) => {
+    const cum = new Array<number>(376).fill(0);
+    for (const b of s.bars) { const k = istParts(b.t * 1000).minuteOfDay - SESSION_OPEN_MIN; if (k >= 0 && k < 375) cum[k + 1] += b.v; }
+    for (let k = 1; k <= 375; k++) cum[k] += cum[k - 1];
+    return cum;
+  }).filter((c) => c[375] > 0);
+  const prevSession = hist.at(-1);
+  const pva = prevSession ? valueArea(prevSession.bars, rows) : undefined;
+  const medBase = tenMinuteBars(hist.slice(-2)).map((b) => b.v);
+  const past = hist.map((h) => toSlots(h.bars)).filter((x): x is NonNullable<typeof x> => !!x && x.n >= LATE_END);
+  return { hist, atr, ema10, ema5, priors, pva, medBase, past };
+}
+/**
+ * (Algo Live, onlySlot) the past-sessions part is the same at every close of the day: kept per history array (the live
+ * engine passes the same array all day; nothing mutates it) and date. The backtest (no onlySlot) always works it out.
+ */
+const preCache = new WeakMap<Session[], Map<string, Pre>>();
+function preOf(inp: GridInput, rows: number): Pre {
+  if (inp.onlySlot === undefined) return buildPre(inp, rows);
+  let m = preCache.get(inp.history);
+  if (!m) { m = new Map(); preCache.set(inp.history, m); }
+  const key = `${inp.date}|${rows}`;
+  let p = m.get(key);
+  if (!p) { p = buildPre(inp, rows); m.set(key, p); }
+  return p;
+}
+const ema1dCache = new WeakMap<Candles, Ema>();
+/** the daily 200 EMA after every daily close (none when the history has a suspect gap); read with peek only */
+function ema1dOf(daily: Candles, reuse: boolean): Ema {
+  const hit = reuse ? ema1dCache.get(daily) : undefined;
+  if (hit) return hit;
+  const e = new Ema(200);
+  if (!hasSuspectGap(daily)) for (const c of daily.c) e.push(c);
+  if (reuse) ema1dCache.set(daily, e);
+  return e;
+}
 
 /** The rows of one stock-day: [slot, ...facts, ...labels] (sym / date are added by the writer). NaN = unknown. */
 export function gridDay(inp: GridInput): number[][] {
@@ -210,11 +266,10 @@ export function gridDay(inp: GridInput): number[][] {
   if (!day || !nifty || day.n < LATE_END || nifty.n < LAST) return [];
   const daily = inp.daily, nd = daily.c.length;
   if (nd < 12) return [];
-  const hist = inp.history.filter((s) => s.date < inp.date && s.bars.length).slice(-20);
-  const atrC = new Atr(), ema10 = new Ema(200), ema5 = new Ema(200), ema1d = new Ema(200);
-  for (const b of tenMinuteBars(hist)) { atrC.push(b); ema10.push(b.c); }
-  for (const b of nMinuteBars(hist, 5)) ema5.push(b.c);
-  if (!hasSuspectGap(daily)) for (const c of daily.c) ema1d.push(c);
+  const pre = preOf(inp, rows);
+  // copies: the running values below move on with today's bars
+  const atrC = Object.assign(new Atr(), pre.atr), ema10 = Object.assign(new Ema(200), pre.ema10), ema5 = Object.assign(new Ema(200), pre.ema5);
+  const ema1d = ema1dOf(daily, inp.onlySlot !== undefined);
   const adr = daily.h.slice(-10).reduce((a, h, i) => a + h - daily.l[nd - 10 + i], 0) / 10;
   const prevClose = daily.c[nd - 1], pdh = daily.h[nd - 1], pdl = daily.l[nd - 1];
   const sharesVol = daily.v.slice(-10).reduce((a, v) => a + v, 0) / 10;
@@ -224,21 +279,12 @@ export function gridDay(inp: GridInput): number[][] {
   const open = day.o[0], nOpen = nifty.o[0];
   const gapPct = (open / prevClose - 1) * 100;
   if (!(adr > 0) || Math.abs(gapPct) > 20) return [];
-  const priors = hist.slice(-10).map((s) => {
-    const cum = new Array<number>(376).fill(0);
-    for (const b of s.bars) { const k = istParts(b.t * 1000).minuteOfDay - SESSION_OPEN_MIN; if (k >= 0 && k < 375) cum[k + 1] += b.v; }
-    for (let k = 1; k <= 375; k++) cum[k] += cum[k - 1];
-    return cum;
-  }).filter((c) => c[375] > 0);
+  const { priors } = pre;
   if (priors.length < 5) return [];
   const sameAvg = (k: number) => priors.reduce((a, c) => a + c[k], 0) / priors.length;
   const fullAvg = priors.reduce((a, c) => a + c[375], 0) / priors.length;
-  const prevSession = hist.at(-1);
-  const pva = prevSession ? valueArea(prevSession.bars, rows) : undefined;
-  const medBase = tenMinuteBars(hist.slice(-2)).map((b) => b.v);
+  const { pva, medBase, past } = pre;
   const nFirst5 = (nifty.c[4] / nOpen - 1) * 100;
-  // memory: the last 20 sessions as minute slots (only full days count for the habits)
-  const past = hist.map((h) => toSlots(h.bars)).filter((x): x is NonNullable<typeof x> => !!x && x.n >= LATE_END);
   const habit = (k: number) => {
     let close = 0, up = 0, next = 0, trend = 0, n = 0;
     for (const p of past) {
@@ -285,6 +331,7 @@ export function gridDay(inp: GridInput): number[][] {
     if ((s + 1) % 5 === 0) ema5.push(day.c[s]);
     if (k < FIRST || k % 10 !== 0) continue;
     if (inp.wide && k > WIDE_LAST_SLOT) break;
+    if (inp.onlySlot !== undefined && k !== inp.onlySlot) { if (k > inp.onlySlot) break; continue; }
 
     const atr = atrC.peek();
     if (!atr || !(atr > 0) || !(vv > 0)) continue;
@@ -318,6 +365,11 @@ export function gridDay(inp: GridInput): number[][] {
       upCandles: up, downCandles: dn, priceRs: price,
       ...habit(k), ret5d, ret20d, hi20Adr: (hi20 - price) / adr, lo20Adr: (price - lo20) / adr, prevCloseLoc, prevLast30, gapVsUsual,
     };
+    if (inp.onlySlot !== undefined) {
+      // facts only: the labels need the rest of the day, which live does not have yet
+      out.push([k, ...ML_KEYS.map((f) => (Number.isFinite(x[f]) ? x[f] : NaN)), ...new Array<number>(ML_LABELS.length).fill(NaN)]);
+      break;
+    }
     const trade = (d: 1 | -1) => follow(day, k, d, price, onTick(price - d * STOP_ATR * atr, (-d) as 1 | -1), onTick(price + d * TARGET_ATR * atr, d), atr, risk);
     const lg = trade(1), sh = trade(-1);
     const slip = k < 20 ? OPEN_SLIP_TICKS : 1;
