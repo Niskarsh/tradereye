@@ -27,7 +27,32 @@ export interface IstParts {
   dateKey: string; minuteOfDay: number; weekday: number;
 }
 
+/** the calendar part of an IST day (by day number since 1970), kept: istParts is called for every minute bar */
+const dayCache = new Map<number, { y: number; mo: number; d: number; dateKey: string; weekday: number }>();
+const DAY_MS = 86400_000;
+
+/**
+ * (8 Dec 2026) the fast path: IST has no daylight saving, so the time of day is plain arithmetic and only the date needs a
+ * Date (once per day, cached). Algo Live scores every stock within a second of a close and this was most of the time.
+ * Gives exactly what the Date-based path gives (tests/time.test.ts); anything unusual still goes through Date.
+ */
 export function istParts(ms: number): IstParts {
+  if (Number.isFinite(ms) && ms >= 0 && ms < 8.64e15) {
+    const t = Math.trunc(ms) + IST_OFFSET_MS, day = Math.floor(t / DAY_MS), rem = t - day * DAY_MS;
+    let c = dayCache.get(day);
+    if (!c) {
+      const x = istPartsSlow(day * DAY_MS - IST_OFFSET_MS);
+      c = { y: x.y, mo: x.mo, d: x.d, dateKey: x.dateKey, weekday: x.weekday };
+      if (dayCache.size > 20_000) dayCache.clear();
+      dayCache.set(day, c);
+    }
+    const hh = Math.floor(rem / 3600_000), mm = Math.floor((rem % 3600_000) / 60_000), ss = Math.floor((rem % 60_000) / 1000);
+    return { y: c.y, mo: c.mo, d: c.d, hh, mm, ss, dateKey: c.dateKey, minuteOfDay: hh * 60 + mm, weekday: c.weekday };
+  }
+  return istPartsSlow(ms);
+}
+
+function istPartsSlow(ms: number): IstParts {
   const t = new Date(ms + IST_OFFSET_MS);
   const y = t.getUTCFullYear(), mo = t.getUTCMonth() + 1, d = t.getUTCDate();
   const hh = t.getUTCHours(), mm = t.getUTCMinutes(), ss = t.getUTCSeconds();

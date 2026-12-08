@@ -4,6 +4,7 @@ import { istNow, loadModelOf, loadSettings, loadState, recordList } from '@/lib/
 import { liveStore } from '@/lib/algoLive/store';
 import { activeOf } from '@/lib/algoLive/active';
 import { protectLevels } from '@/lib/algoLive/levels';
+import { engineInfo, engineLive } from '@/lib/algoLive/runner';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,5 +26,5 @@ export async function GET(req: Request) {
   const m = model ? (({ models, parity, gate, ...rest }) => ({ ...rest, trees: models.reduce((a, x) => a + x.trees.length, 0), parityWorst: parity?.worst ?? null, active: activeOf(rest), gated: !!gate }))(model) : null;
   const line = (x: typeof narrow) => (x ? { month: x.month, iteration: activeOf(x).iteration, name: activeOf(x).name, standAside: x.standAside, threshold: x.threshold, valTrades: x.valTrades, valR: x.valR } : null);
   const levels = Object.fromEntries(state.orders.map((o) => [o.correlationId, protectLevels(o, state.list.find((x) => x.symbol === o.symbol)?.avgVol)]));
-  return NextResponse.json({ now: Date.now(), date, state, levels, record: recordList(state.list), model: m, settings, versions: { narrow: line(narrow), wide: line(wide) }, scaler: !!(process.env.TRADING_SCALER_URL && process.env.TE_SHARED_SECRET) });
+  return NextResponse.json({ now: Date.now(), date, state, levels, record: recordList(state.list), model: m, settings, versions: { narrow: line(narrow), wide: line(wide) }, scaler: !!(process.env.TRADING_SCALER_URL && process.env.TE_SHARED_SECRET), engine: { ...engineInfo(), live: engineLive() } });
 }

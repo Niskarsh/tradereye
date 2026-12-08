@@ -55,6 +55,10 @@ export interface OrderRec {
   risk?: number;
   symbol: string; securityId: string; slot: number; pred: number; price: number; adr: number; qty: number; stop: number; target: number;
   correlationId: string; sentAt: number; orderId?: string; status: string; error?: string; avgPrice?: number;
+  /** (8 Dec 2026) the entry's worst price: a LIMIT, immediate-or-cancel, NO_CHASE_ADR of the daily range below the close */
+  limit?: number;
+  /** (8 Dec 2026) milliseconds from the 10-minute close to the order going out, and who sent it */
+  closeToSendMs?: number; by?: 'engine' | 'page';
 }
 export interface TickLog { slot: number; at: number; scored: Scored[]; picked: string[]; note: string; missing: string[] }
 export interface DayState {
@@ -68,7 +72,7 @@ export interface DayState {
 }
 
 const stateKey = (date: string) => `setups/live/${date}/state.json`;
-const stockKey = (date: string, sym: string) => `setups/live/${date}/stock/${sym.replace(/[^A-Za-z0-9&_-]/g, '_')}.json.gz`;
+export const stockKey = (date: string, sym: string) => `setups/live/${date}/stock/${sym.replace(/[^A-Za-z0-9&_-]/g, '_')}.json.gz`;
 
 export async function loadState(store: Store, date: string): Promise<DayState> {
   return (await getJson<DayState>(store, stateKey(date))) ?? { v: 1, date, list: [], prepared: [], vetoes: [], armed: false, ticks: {}, orders: [], log: [] };
@@ -225,6 +229,17 @@ export async function scoreAt(dhan: DhanClient, store: Store, model: LiveModel, 
     if (niftyLate) nifty = await fetchToday(NIFTY);
     await load(late);
   }
+  return scoreFrom(model, date, list, k, preps, today, nifty, (p) => toSessions(p.history).filter((x) => x.date < date).slice(-20));
+}
+
+/**
+ * The scoring itself, on minutes already in hand: the REST path above fetches them, the live-feed engine
+ * (lib/algoLive/runner.ts) has them in memory. `sessionsOf` gives a stock's last 20 sessions before today (the engine
+ * keeps them for the day: the same array every close, so gridDay keeps their part of the work between closes).
+ */
+export function scoreFrom(model: LiveModel, date: string, list: ListItem[], k: number, preps: Map<string, StockPrep>, today: Map<string, Bar[]>, nifty: Bar[],
+  sessionsOf: (p: StockPrep) => Session[]): ScoreResult {
+  const want = list.map((x) => x.symbol).filter((s) => preps.has(s));
   const facts = new Map<string, Record<string, number>>();
   const missing: string[] = [];
   for (const s of want) {
@@ -232,8 +247,7 @@ export async function scoreAt(dhan: DhanClient, store: Store, model: LiveModel, 
     // a quiet stock may simply not have traded in the last minute (the backtest fills such minutes flat, and so does
     // gridDay here); one with nothing in the last 3 minutes is left out
     if (!bars?.length || !(hasMinute(bars, k) || hasMinute(bars, k - 1) || hasMinute(bars, k - 2))) { missing.push(s); continue; }
-    const history: Session[] = toSessions(p.history).filter((x) => x.date < date).slice(-20);
-    const f = factsAt({ date, history, today: bars, nifty, daily: p.daily }, k);
+    const f = factsAt({ date, history: sessionsOf(p), today: bars, nifty, daily: p.daily }, k);
     if (f) facts.set(s, f);
     else missing.push(s);
   }
@@ -261,7 +275,8 @@ export async function scoreAt(dhan: DhanClient, store: Store, model: LiveModel, 
 }
 
 /** an order is still taking (or took) one of the day's places unless it was rejected or cancelled before it filled */
-export const counts = (o: OrderRec) => !['REJECTED', 'ERROR', 'CANCELLED', 'NOT_SENT'].includes(o.status);
+// an entry that did not fill (immediate-or-cancel: CANCELLED / EXPIRED) gives its place back
+export const counts = (o: OrderRec) => !['REJECTED', 'ERROR', 'CANCELLED', 'EXPIRED', 'NOT_SENT'].includes(o.status);
 
 /**
  * The picks at a close: the bar cleared, not vetoed, not traded today, at most `cap` a day in all; within one close the
@@ -303,16 +318,28 @@ export const MARKET_MOVE_KEY = 'setups/live/market-move.json';
  * The short as the backtest takes it: stop ½ the usual daily range above the close, target ½ below. Sized at `riskInr`
  * (the narrow model, ₹300 risk), or, for the wide model, as a position of `positionInr` rupees of stock.
  */
+/**
+ * (8 Dec 2026) the entry never chases: a short sells at the close minus this share of the usual daily range or higher,
+ * or not at all. 8 Dec SWANCORP filled 0.19 of the range below its close (stop 6.43 away, target 2.87: 0.45 to 1).
+ */
+export const NO_CHASE_ADR = 0.1;
+
 export function orderFor(model: LiveModel, x: Scored, date: string, k: number, securityId: string, riskInr = model.rules.riskInr, positionInr?: number): Omit<OrderRec, 'sentAt' | 'status'> {
   const price = x.price!, adr = x.adr!;
   const stop = onTick(price + model.rules.stopAdr * adr, 1), target = onTick(price - model.rules.targetAdr * adr, -1);
+  // up to the tick: never lower than the rule allows
+  const limit = onTick(price - NO_CHASE_ADR * adr, 1);
   const entry = price - TICK; // a market order fills about a tick worse than the close
   const qty = positionInr ? Math.max(1, Math.floor(positionInr / price)) : sizeFor(riskInr, stop - entry);
   const correlationId = `te-${date.replace(/-/g, '')}-${x.symbol.replace(/[^A-Za-z0-9]/g, '')}`.slice(0, 30);
-  return { symbol: x.symbol, securityId, slot: k, pred: x.pred!, price, adr, qty, stop, target, correlationId };
+  return { symbol: x.symbol, securityId, slot: k, pred: x.pred!, price, adr, qty, stop, target, correlationId, limit };
 }
 
-export const toScaler = (o: OrderRec): ScalerOrder => ({ symbol: o.symbol, securityId: o.securityId, qty: o.qty, targetPrice: o.target, stopLossPrice: o.stop, correlationId: o.correlationId });
+export const toScaler = (o: OrderRec): ScalerOrder => ({
+  symbol: o.symbol, securityId: o.securityId, qty: o.qty, targetPrice: o.target, stopLossPrice: o.stop, correlationId: o.correlationId,
+  // an older trading-scaler ignores these two (then: a market entry and its own stop gap)
+  ...(o.limit && o.limit > o.target && o.limit < o.stop ? { limitPrice: o.limit } : {}), adr: o.adr,
+});
 
 /** brings the day's orders up to date from trading-scaler's view of Dhan */
 export function reconcile(state: DayState, st: ScalerStatus): void {
@@ -320,7 +347,8 @@ export function reconcile(state: DayState, st: ScalerStatus): void {
     const s = st.orders.find((x) => x.correlationId === o.correlationId);
     if (!s) continue;
     o.orderId = s.orderId || o.orderId;
-    o.status = s.orderStatus;
+    // an immediate-or-cancel entry that filled in part ends CANCELLED with a position open: it took its place
+    o.status = s.filledQty > 0 && ['CANCELLED', 'EXPIRED'].includes(s.orderStatus) ? 'TRADED' : s.orderStatus;
     if (s.avgPrice) o.avgPrice = s.avgPrice;
     if (s.error) o.error = s.error;
   }

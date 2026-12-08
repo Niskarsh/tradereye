@@ -1,0 +1,104 @@
+import {
+  counts, gateBlocks, istNow, loadState, MAX_LATE_MIN, note, orderFor, pick, reconcile, saveState, slotTime, toScaler,
+  type DayState, type OrderRec, type ScoreResult, type Settings, type TickLog,
+} from './engine';
+import type { LiveModel } from './model';
+import { scaler, type ScalerStatus } from './scaler';
+import { liveStore } from './store';
+
+/**
+ * One 10-minute close, decided and sent: shared by the live-feed engine (lib/algoLive/runner.ts, the fast path, within a
+ * second of the close) and the page's tick (app/api/algo-live/tick, the slow REST path, its fallback).
+ *
+ * Exactly once per close: one close at a time in this server, and a close already in the day's state is never decided
+ * again (the page's tick that arrives after the engine's just gets the engine's answer back).
+ */
+
+const locks = new Map<string, Promise<unknown>>();
+async function once<T>(key: string, f: () => Promise<T>): Promise<T> {
+  while (locks.has(key)) await locks.get(key)!.catch(() => undefined);
+  const p = f();
+  locks.set(key, p);
+  try { return await p; } finally { locks.delete(key); }
+}
+
+/** the close's tick, if it was already decided (by the engine or a page) */
+export async function decidedTick(date: string, k: number): Promise<{ tick: TickLog; state: DayState } | null> {
+  const s = await loadState(liveStore, date);
+  const t = s.ticks[String(k)];
+  return t ? { tick: t, state: s } : null;
+}
+
+export interface CloseInput {
+  token: string; settings: Settings; model: LiveModel; date: string; k: number; res: ScoreResult;
+  /** the close's time (epoch ms): every order records how long after it it went out */
+  closeMs: number; by: 'engine' | 'page';
+  /** trading-scaler's view of the orders, when the caller read it just before the close (saves a round trip) */
+  status?: ScalerStatus | null; statusError?: string;
+}
+
+export async function decideClose(c: CloseInput): Promise<{ tick: TickLog; state: DayState; already: boolean }> {
+  const { model, settings, date, k, res } = c;
+  return once(`${date}:${k}`, async () => {
+    // the state again (a veto or the arm switch may have changed meanwhile), and the close not decided yet
+    const s = await loadState(liveStore, date);
+    if (s.ticks[String(k)]) return { tick: s.ticks[String(k)], state: s, already: true };
+    s.model = { month: model.month, threshold: model.threshold, standAside: model.standAside, createdAt: model.createdAt, version: settings.version, iteration: model.iteration };
+    const trading = k >= model.rules.firstSlot && k <= model.rules.lastSlot && k % 10 === 0;
+    if (trading) {
+      let st = c.status ?? null, err = c.statusError;
+      if (!st && !err) { try { st = await scaler.status(c.token); } catch (e) { err = (e as Error).message; } }
+      if (st) reconcile(s, st);
+      else note(s, `${slotTime(k)}: could not read the orders from trading-scaler (${err ?? 'no answer'})`);
+    }
+    const picks = trading ? pick(model, s, res.scored, k) : [];
+    const closeMin = Math.round(c.closeMs / 60_000);
+    const late = Math.floor(Date.now() / 60_000) - closeMin;
+    const gate = gateBlocks(model, s);
+    let msg: string;
+    if (!trading) msg = `shortlist: ${res.scored.filter((x) => x.above).length} above the bar at ${slotTime(k)}${gate ? ` (${gate})` : ''}`;
+    else if (model.standAside) msg = 'standing aside this month (no bar made money on the 3 months before)';
+    else if (gate) msg = gate;
+    else if (!picks.length) msg = s.orders.filter(counts).length >= model.rules.cap ? `the day's ${model.rules.cap} trades are taken` : 'nothing cleared the bar';
+    else if (!s.armed) msg = `NOT ARMED: would have shorted ${picks.map((x) => x.symbol).join(', ')}`;
+    else if (late > MAX_LATE_MIN) msg = `too late (${late} min after the close): not sending ${picks.map((x) => x.symbol).join(', ')}`;
+    else msg = `shorting ${picks.map((x) => x.symbol).join(', ')}`;
+    const log: TickLog = { slot: k, at: Date.now(), scored: res.scored, picked: picks.map((x) => x.symbol), note: msg, missing: res.missing };
+    s.ticks[String(k)] = log;
+    note(s, `${slotTime(k)}: ${msg}${res.missing.length ? ` (no data for ${res.missing.length})` : ''} · decided ${((Date.now() - c.closeMs) / 1000).toFixed(2)} s after the close (${c.by === 'engine' ? 'live feed' : 'page, Dhan candles'})`);
+
+    if (trading && picks.length && s.armed && !model.standAside && late <= MAX_LATE_MIN) {
+      const { riskInr, positionInr } = settings;
+      const wide = settings.version === 'wide';
+      const recs: OrderRec[] = picks.map((x) => {
+        const o = orderFor(model, x, date, k, s.list.find((l) => l.symbol === x.symbol)!.securityId, riskInr, wide ? positionInr : undefined);
+        // the wide model sizes by position: its risk is the stop's distance on that many shares
+        return { ...o, risk: wide ? Math.round(o.qty * (o.stop - o.price)) : riskInr, sentAt: Date.now(), status: 'SENDING', by: c.by };
+      });
+      s.orders.push(...recs);
+      await saveState(liveStore, s); // written before sending: nothing ever sends the same stock again
+      try {
+        const sentAt = Date.now();
+        for (const o of recs) { o.sentAt = sentAt; o.closeToSendMs = sentAt - c.closeMs; }
+        const r = await scaler.place(c.token, recs.map(toScaler));
+        for (const o of recs) {
+          const p = r.placed.find((x) => x.correlationId === o.correlationId);
+          o.orderId = p?.orderId; o.status = p?.error ? 'REJECTED' : (p?.orderStatus ?? 'UNKNOWN'); o.error = p?.error;
+          note(s, `${o.symbol}: short ${o.qty}${wide ? ` (~₹${Math.round(o.qty * o.price).toLocaleString('en-IN')} position)` : ''} (₹${o.risk} risk) at ${o.limit ?? 'market'} or better, stop ${o.stop}, target ${o.target}, sent ${((o.closeToSendMs ?? 0) / 1000).toFixed(2)} s after the close -> ${o.status}${o.error ? ` (${o.error})` : ''}`);
+        }
+      } catch (e) {
+        // unknown whether Dhan got it: trading-scaler refuses the same order id twice, and the next status read settles it
+        for (const o of recs) { o.status = 'UNKNOWN'; o.error = (e as Error).message; }
+        note(s, `sending failed: ${(e as Error).message}`);
+      }
+    }
+    await saveState(liveStore, s);
+    return { tick: log, state: s, already: false };
+  });
+}
+
+/** for the page and the engine: the IST minute of slot k's close, as epoch ms */
+export function closeMsOf(date: string, k: number): number {
+  return Date.parse(`${date}T00:00:00Z`) - 19800_000 + (555 + k) * 60_000;
+}
+export { istNow };

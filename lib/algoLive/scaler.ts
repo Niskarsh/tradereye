@@ -32,7 +32,11 @@ export function open<T = Record<string, unknown>>(secret: string, s: Sealed): T 
   return JSON.parse(text);
 }
 
-export interface ScalerOrder { symbol: string; securityId: string; qty: number; targetPrice: number; stopLossPrice: number; correlationId: string }
+export interface ScalerOrder {
+  symbol: string; securityId: string; qty: number; targetPrice: number; stopLossPrice: number; correlationId: string;
+  /** (8 Dec 2026) the entry's worst price (a LIMIT, immediate-or-cancel) and the usual daily range (sizes the stop's gap) */
+  limitPrice?: number; adr?: number;
+}
 export interface ScalerPlaced { symbol: string; correlationId: string; orderId?: string; orderStatus?: string; error?: string }
 export interface ScalerLeg { legName: string; orderStatus: string; price: number }
 export interface ScalerSuper { orderId: string; correlationId: string; symbol: string; orderStatus: string; qty: number; filledQty: number; avgPrice: number; legs: ScalerLeg[]; error?: string }

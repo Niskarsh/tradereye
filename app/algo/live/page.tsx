@@ -13,7 +13,9 @@ import { modelMonths } from '@/lib/algoLive/modelMonth';
  *   3. 09:35-10:55: at each 10-minute close the first 2 that clear the bar are shorted through trading-scaler
  *      (stop and target ½ the usual daily range, ₹300 risk), unless vetoed or not armed. Dhan squares off
  *      intraday positions at 15:10 with a charge, so this page closes whatever is still open at 15:08.
- * Keep this page open in the morning: it drives the closes.
+ * (8 Dec 2026) The closes are decided on the server by the live-feed engine (lib/algoLive/runner.ts), within about a
+ * second of each: this page hands it the Dhan token (every 30 s while open) and shows what it does. Only when the engine
+ * is not live does the page run a close itself (the old way: Dhan's candles fetched after the close, about a minute).
  *
  * Which iteration it trades is switched at the top: iteration 10 (narrow: ₹250-340, 2 a day, sized by risk) or iteration
  * 15 (wide: ₹250-1000, ₹100 crore+ a day, 3 a day, the market gate, sized by position). Each has its own monthly model.
@@ -29,7 +31,8 @@ interface State { date: string; list: Item[]; listAt?: number; candidates?: numb
 interface ModelInfo { month: string; train: [string, string]; val: [string, string]; threshold: number | null; standAside: boolean; valTrades: number; valR: number | null; valDays: number; createdAt: number; trees: number; parityWorst: number | null; rules: { firstSlot: number; lastSlot: number; cap: number; riskInr: number; minTurnoverRs?: number };
   universe?: Version; gated?: boolean;
   active?: { iteration: number | null; name: string; runId: string | null; runAt: string | null; dataTo: string | null } }
-interface Snap { now: number; date: string; state: State; levels?: Record<string, { at90: number; moveStop: number }>; record: string[]; model: ModelInfo | null; scaler: boolean; settings?: { riskInr: number; version?: Version; positionInr?: number };
+interface Engine { state: string; message: string; feedUp: boolean; stocks: number; packets: number; live: boolean; lastClose?: { slot: number; decidedMs: number; feedMinutes: number; restFetched: number; at: number }; tokenAgeS?: number; parity?: string }
+interface Snap { engine?: Engine; now: number; date: string; state: State; levels?: Record<string, { at90: number; moveStop: number }>; record: string[]; model: ModelInfo | null; scaler: boolean; settings?: { riskInr: number; version?: Version; positionInr?: number };
   versions?: Record<Version, { month: string; iteration: number | null; name: string; standAside: boolean; threshold: number | null; valTrades: number; valR: number | null } | null> }
 interface ModelRun { id: number; status: string; conclusion: string | null; createdAt: number; updatedAt: number; url: string }
 interface Pos { symbol: string; netQty: number; realized: number; unrealized: number }
@@ -78,6 +81,17 @@ export default function AlgoLivePage() {
   const squaredOff = useRef(false);
 
   const refresh = useCallback(async (fresh = false) => { try { setSnap(await api(`/api/algo-live/state${fresh ? '?fresh=1' : ''}`)); } catch (e) { setErr((e as Error).message); } }, [api]);
+
+  // the live-feed engine on the server: handed the Dhan token now and every 30 s (it keeps it in memory only)
+  const [engine, setEngine] = useState<Engine | null>(null);
+  useEffect(() => {
+    if (!token) return;
+    const hello = () => api('/api/algo-live/engine', {}).then((j) => setEngine({ ...j.engine, live: j.live })).catch(() => undefined);
+    hello();
+    const t = setInterval(hello, 30_000);
+    return () => clearInterval(t);
+  }, [api, token]);
+  const eng = snap?.engine ?? engine;
 
   // this month's model: started from here (the "Algo Live model" GitHub workflow), its run followed until it finishes
   const [mrun, setMrun] = useState<ModelRun | null | undefined>(undefined);
@@ -150,12 +164,16 @@ export default function AlgoLivePage() {
   useEffect(() => {
     if (!st || !model || !token || stale || !st.list.length) return;
     if ((st.version ?? 'narrow') !== (snap?.settings?.version ?? 'narrow')) return; // a list made for the other model: make it again first
+    // the engine decides the closes (within a second); the page only steps in when it is not live, and then 20 s late
+    // so a close the engine is still finishing is not fetched twice (the server decides a close once either way)
+    const engineOn = !!(snap?.engine?.live || engine?.live);
     for (const k of SLOTS) {
+      if (engineOn) break;
       const at = (555 + k) * 60 + AFTER;
       // a failed close is tried again every 20 s until it is too late
       if (today.sec >= at && today.sec < at + LATEST && !st.ticks[String(k)] && !running.current.has(k) && Date.now() - (lastTry.current.get(k) ?? 0) > 20_000) { runTick(k); break; }
     }
-  }, [today.sec, st, model, token, stale, runTick, snap?.settings?.version]);
+  }, [today.sec, st, model, token, stale, runTick, snap?.settings?.version, snap?.engine?.live, engine?.live]);
 
   const risk = snap?.settings?.riskInr ?? 300;
   const [riskDraft, setRiskDraft] = useState('');
@@ -304,6 +322,18 @@ export default function AlgoLivePage() {
                 {!snap.scaler && <span className="text-[11px] text-data-red-text">TRADING_SCALER_URL / TE_SHARED_SECRET are not set on Vercel.</span>}
                 {scalerMsg && <span className="text-[11px] text-ink-2">{scalerMsg}</span>}
               </div>
+              {eng && (
+                <p className="mt-2 text-[11px] text-ink-2">
+                  <span className={eng.live ? 'font-bold text-data-green' : eng.state === 'error' ? 'font-bold text-data-red-text' : 'font-bold text-ink-3'}>
+                    Live-feed engine: {eng.live ? (eng.feedUp ? 'live' : 'live, feed reconnecting') : eng.state}
+                  </span>
+                  {' · '}{eng.message}
+                  {eng.live && <> · {eng.stocks} stocks · {eng.packets.toLocaleString('en-IN')} feed packets</>}
+                  {eng.lastClose && <> · {hhmm(eng.lastClose.slot)} decided {(eng.lastClose.decidedMs / 1000).toFixed(2)} s after the close{eng.lastClose.restFetched ? ` (${eng.lastClose.restFetched} stocks needed Dhan's candles)` : ''}</>}
+                  {eng.parity && <> · {eng.parity}</>}
+                  {!eng.live && <> · until it is live, this page runs each close itself (about a minute late)</>}
+                </p>
+              )}
             </Card>
 
             <Card title="1 · Day list" sub={wide
