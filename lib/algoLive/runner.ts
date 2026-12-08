@@ -9,6 +9,7 @@ import {
   type ListItem, type Settings, type StockPrep,
 } from './engine';
 import { feedKey, mergeBars, MinuteBars, parityOf, parseFeedQuotes, type ParityStock } from './liveBars';
+import type { LiveModel } from './model';
 import { scaler, type ScalerStatus } from './scaler';
 import { liveStore } from './store';
 
@@ -25,7 +26,8 @@ import { liveStore } from './store';
  *  - Meanwhile, slowly (about one stock every few seconds, a full round every ~9 minutes, a fraction of Dhan's rate
  *    limit), Dhan's own minute candles of every stock: at a close, every minute they cover is Dhan's own, the feed only
  *    fills the minutes since. Minutes neither has (the feed was down) are fetched at the close for those stocks only.
- *  - 3 s before a trading close: trading-scaler's view of the orders (so the close does not wait for it).
+ *  - 3 s before a close: the settings, the model and trading-scaler's view of the orders (so the close waits for none
+ *    of them; trading-scaler keeps the order lists it read and runs its guards on them at the close).
  *  - 0.3 s after the close: the facts (the backtest's own code, facts only), the model, the picks, the orders: the same
  *    decision as the page's tick (lib/algoLive/close.ts, which makes sure a close is decided once).
  *  - After the last close: feed parity, the feed's minutes against Dhan's own candles (S3 setups/live/<date>/feed-parity.json
@@ -55,10 +57,13 @@ interface Day {
   rest: Map<string, { bars: Bar[]; upTo: number }>;
   /** minutes (epoch s, [from, to)) the feed was down after it first came up */
   holes: [number, number][];
-  done: Set<number>; prefetch: Map<number, { status?: ScalerStatus; error?: string }>; restIdx: number; parityDone: boolean;
+  done: Set<number>; prefetch: Map<number, Prefetch>; restIdx: number; parityDone: boolean;
   /** a close that failed: how many times, and not before when to try again */
   tries: Map<number, number>; retryAt: Map<number, number>;
 }
+
+/** what is read in the 3 s before a close */
+interface Prefetch { settings?: Settings; model?: LiveModel; status?: ScalerStatus; error?: string; ready?: Promise<void> }
 
 interface Engine {
   token: string | null; tokenAt: number; day: Day | null; info: EngineInfo; loop: ReturnType<typeof setInterval> | null;
@@ -117,9 +122,16 @@ async function step(): Promise<void> {
 
   for (const k of SLOTS) {
     const closeMs = closeMsOf(d.date, k), t = Date.now();
-    if (t >= closeMs - 3000 && t < closeMs && !d.prefetch.has(k) && k >= 20) {
-      d.prefetch.set(k, {});
-      scaler.status(E.token).then((st) => { d.prefetch.set(k, { status: st }); }, (e) => { d.prefetch.set(k, { error: (e as Error).message }); });
+    if (t >= closeMs - 3000 && t < closeMs && !d.prefetch.has(k)) {
+      // read before the close, so the close waits for none of it: the settings and the model (S3), and trading-scaler's
+      // view of the orders (which also lets trading-scaler run its guards at the close without asking Dhan again)
+      const pf: Prefetch = {};
+      d.prefetch.set(k, pf);
+      pf.ready = Promise.all([
+        loadSettings(liveStore).then((x) => { pf.settings = x; }),
+        loadModelOf(liveStore, d.version as Settings['version']).then((m) => { pf.model = m; }),
+        k >= 20 ? scaler.status(E.token).then((st) => { pf.status = st; }, (e) => { pf.error = (e as Error).message; }) : Promise.resolve(),
+      ]).then(() => undefined, () => undefined);
     }
     if (t >= closeMs + GRACE_MS && t < closeMs + 4 * 60_000 && !d.done.has(k) && t >= (d.retryAt.get(k) ?? 0)) {
       d.done.add(k);
@@ -250,7 +262,10 @@ async function restOne(d: Day): Promise<void> {
 /* ---- a close ----------------------------------------------------------------------------------------------------- */
 
 async function runClose(d: Day, k: number, closeMs: number): Promise<void> {
-  const [settings, model] = await Promise.all([loadSettings(liveStore), loadModelOf(liveStore, (d.version as Settings['version']))]);
+  // read before the close; whatever is missing (a slow S3, an engine started at the last second) is read now
+  const pre = d.prefetch.get(k);
+  if (pre?.ready) await Promise.race([pre.ready, new Promise((r) => setTimeout(r, 200))]);
+  const [settings, model] = await Promise.all([pre?.settings ?? loadSettings(liveStore), pre?.model ?? loadModelOf(liveStore, (d.version as Settings['version']))]);
   if (!model) { await note2(d, `${slotTime(k)}: no live model`); return; }
   if (model.month !== d.date.slice(0, 7)) { await note2(d, `${slotTime(k)}: the live model is for ${model.month}: make this month's`); return; }
   if (settings.version !== d.version) { await note2(d, `${slotTime(k)}: Algo Live was switched to ${settings.version}: make the day list again`); return; }
@@ -283,7 +298,6 @@ async function runClose(d: Day, k: number, closeMs: number): Promise<void> {
     }));
   }
   const res = scoreFrom(model, d.date, d.list, k, d.preps, today, niftyM.bars, (p) => d.sessions.get(p.symbol) ?? []);
-  const pre = d.prefetch.get(k);
   const r = await decideClose({ token: E.token!, settings, model, date: d.date, k, res, closeMs, by: 'engine', status: pre?.status ?? null, statusError: pre?.error ?? (pre ? undefined : 'not read before the close') });
   E.info.lastClose = { slot: k, decidedMs: r.tick.at - closeMs, feedMinutes, restFetched: gaps.length, at: Date.now() };
   if (!r.already) void saveCloseFacts(liveStore, d.date, k, res.facts).catch(() => undefined);
