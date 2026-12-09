@@ -32,10 +32,9 @@ test('iter20: candles outside the piece asked for are dropped, not moved into an
   assert.equal(dropped, 1);
 });
 
-test('iter20: the Run button starts iteration 20 first, and the Python side is the same iteration', () => {
+test('iter20: the Run button can still start iteration 20 (from the dropdown), and the Python side is the same iteration', () => {
   const card = readFileSync(new URL('../components/algo/RunIterationCard.tsx', import.meta.url), 'utf8');
-  const first = /export const RUNNABLE = \[\s*\{ iteration: (\w+), route: '([^']+)'/.exec(card)!;
-  assert.deepEqual([first[1], first[2]], ['I20_ITERATION', '/api/algo/iter20']); // the newest iteration is the one Run button
+  assert.ok(card.includes("{ iteration: I20_ITERATION, route: '/api/algo/iter20', question: I20_QUESTION }"));
   const py = readFileSync(new URL('../scripts/ml_iter20.py', import.meta.url), 'utf8');
   assert.equal(Number(/^ITERATION = (\d+)/m.exec(py)![1]), I20_ITERATION);
   const wf = readFileSync(new URL('../.github/workflows/algo-lab-20.yml', import.meta.url), 'utf8');

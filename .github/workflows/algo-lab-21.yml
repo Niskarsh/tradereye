@@ -1,0 +1,158 @@
+# Algo Lab iteration 21: iteration 10 (Algo Live as now) with the short's entry moved up by the charges, so iteration 10's
+# entry becomes the true break-even after costs. Same signals, stop, target and quantity; a limit order that waits 10, 20 or
+# 30 minutes (lib/ml/iter21Sim.ts, scripts/ml_iter21.py).
+# Started only by the Run button on Algo Lab. Research only: its data is its own artifact and its result goes only to the
+# iteration ledger, so Algo Live, My Setups and the backtest never see it.
+#
+# The repo is public, so this log is public: the jobs print progress only. The Dhan token is not an input; tradereye leaves
+# it in S3 under the run id and the dataset job overwrites it the moment it has read it.
+name: Algo Lab iteration 21
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run id (set by tradereye's Run button)
+        required: true
+        type: string
+      override:
+        description: Keep running 08:40-11:15 on weekdays (slowed to 1 Dhan request a second there)
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: algo-lab-21
+  cancel-in-progress: false
+
+permissions:
+  contents: write  # only to tag the code of this iteration
+
+jobs:
+  dataset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Dataset (₹250-340) and the moved entries
+        run: npx --yes tsx@4 scripts/ml-iter18-grid.ts
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          BAND: narrow
+          STATUS: iter21
+          OVERRIDE: ${{ inputs.override }}
+          DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_S3_BUCKET_NAME: ${{ secrets.S3_BUCKET }}
+          NODE_OPTIONS: --max-old-space-size=9216
+          ML_DIR: ml-data
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grid-i21
+          path: ml-data/grid.*
+          retention-days: 3
+          compression-level: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: entry-i21
+          path: ml-data/entry.*
+          retention-days: 3
+          compression-level: 1
+
+  models:
+    needs: dataset
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [main, seed2, seed3, seed4, seed5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: grid-i21
+          path: ml-data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet numpy pandas scikit-learn
+      - name: Walk-forward, Algo Live as now (${{ matrix.shard }})
+        run: python scripts/ml_iter21.py ml-data ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: i21-${{ matrix.shard }}
+          path: ml-data/i21-${{ matrix.shard }}.json
+          retention-days: 2
+
+  compare:
+    needs: models
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: entry-i21
+          path: ml-data
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: i21-*
+          path: ml-data
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet numpy pandas scikit-learn
+      - name: Every entry version, the rule
+        run: python scripts/ml_iter21.py ml-data merge
+      - uses: actions/upload-artifact@v4
+        with:
+          name: i21-result
+          path: ml-data/i21.json
+          retention-days: 3
+
+  finish:
+    needs: [dataset, models, compare]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: i21-result
+          path: ml-data
+      - name: File the iteration
+        run: npx --yes tsx@4 scripts/ml-iter21-upload.ts
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          ML_DIR: ml-data
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_S3_BUCKET_NAME: ${{ secrets.S3_BUCKET }}
+      - name: Tag the code of this iteration
+        if: success()
+        continue-on-error: true
+        run: |
+          ITER=$(grep -oP '^ITERATION = \K\d+' scripts/ml_iter21.py)
+          git tag "algo-iter-${ITER}-${RUN_ID}" "$GITHUB_SHA"
+          git push origin "algo-iter-${ITER}-${RUN_ID}"
+        env:
+          RUN_ID: ${{ inputs.run_id }}

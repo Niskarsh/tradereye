@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { I21_STATUS_KEY } from '@/lib/ml/iter21Meta';
 import { errorResponse, guard, ownerGuard } from '@/lib/live/guard';
 import { getChunk, putChunk } from '@/lib/book/s3';
 import { DispatchError, dispatchWorkflow } from '@/lib/setups/github';
@@ -39,6 +40,7 @@ export async function POST(req: Request) {
     if (isActive(cur)) return NextResponse.json({ error: 'RUNNING', message: 'This run is already going.', status: cur }, { status: 409 });
     if (isActive(wide)) return NextResponse.json({ error: 'WIDE_RUNNING', message: 'The wide-universe run is going and shares Dhan\'s request limit: start this once it is done.' }, { status: 409 });
     if (isActive(other)) return NextResponse.json({ error: 'OTHER_RUNNING', message: 'Iteration 18\'s run is going and shares Dhan\'s request limit: start this once it is done.' }, { status: 409 });
+    if (isActive(await getJson<RunStatus>(store, I21_STATUS_KEY))) return NextResponse.json({ error: 'OTHER_RUNNING', message: 'Iteration 21\'s run is going and shares Dhan\'s request limit: start this once it is done.' }, { status: 409 });
     if (isActive(bt)) return NextResponse.json({ error: 'BACKTEST_RUNNING', message: 'The backtest is running and shares Dhan\'s request limit: start this once it is done.' }, { status: 409 });
     const runId = `${istDateTime(Date.now()).replace(/[: ]/g, '-').slice(0, 16)}-${Math.random().toString(36).slice(2, 6)}`;
     await putJson(store, pendingKey(runId), { token: g.token, at: Date.now() });

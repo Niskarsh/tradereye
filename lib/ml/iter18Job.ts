@@ -11,6 +11,7 @@ import { GridWriter } from './writer';
 import { etfSymbols, inLiveWindow, istDate, istMinute, wideDays } from './wide';
 import { I18_STEP_COLS, iter18Day } from './iter18';
 import { I18_STATUS_KEY } from './iter18Meta';
+import { I21_COLS, iter21Day } from './iter21Sim';
 
 /**
  * Algo Lab iteration 18, step 1: the dataset, for one price band. 'narrow': the universe, the period and every row are those of
@@ -48,6 +49,8 @@ export interface I18Deps {
   wide?: boolean;
   /** where progress goes (iteration 19 builds the same datasets for its intraday part): default iteration 18's */
   statusKey?: string;
+  /** (iteration 21) write entry.bin (lib/ml/iter21Sim.ts: F's moments with the entry moved up) instead of steps.bin */
+  entries?: boolean;
 }
 
 async function pool<T>(items: T[], n: number, fn: (x: T, i: number) => Promise<void>) {
@@ -74,6 +77,32 @@ export class StepWriter {
   close() {
     this.flush();
     writeFileSync(join(this.dir, 'steps.json'), JSON.stringify({ v: 1, cols: I18_STEP_COLS, width: I18_STEP_COLS.length, rows: this.rows }));
+  }
+}
+
+/** (iteration 21) one record per F moment (Float32 [sym, date, ...]; its own symbol and date lists in entry.json) */
+export class EntryWriter {
+  private buf: number[] = [];
+  rows = 0;
+  private symbols = new Map<string, number>();
+  private dates = new Map<string, number>();
+  constructor(private dir: string) { writeFileSync(join(dir, 'entry.bin'), new Uint8Array(0)); }
+  add(symbol: string, date: string, recs: number[][]) {
+    if (!recs.length) return;
+    if (!this.symbols.has(symbol)) this.symbols.set(symbol, this.symbols.size);
+    if (!this.dates.has(date)) this.dates.set(date, this.dates.size);
+    const s = this.symbols.get(symbol)!, d = this.dates.get(date)!;
+    for (const r of recs) { this.buf.push(s, d, ...r); this.rows++; }
+    if (this.buf.length > 400_000) this.flush();
+  }
+  private flush() {
+    if (!this.buf.length) return;
+    appendFileSync(join(this.dir, 'entry.bin'), new Uint8Array(new Float32Array(this.buf).buffer));
+    this.buf = [];
+  }
+  close() {
+    this.flush();
+    writeFileSync(join(this.dir, 'entry.json'), JSON.stringify({ v: 1, cols: I21_COLS, width: I21_COLS.length, rows: this.rows, symbols: [...this.symbols.keys()], dates: [...this.dates.keys()] }));
   }
 }
 
@@ -167,7 +196,8 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
   }
 
   const grid = new GridWriter(deps.gridDir, deps.wide ? ['inNarrow'] : []);
-  const steps = new StepWriter(deps.gridDir);
+  const steps = deps.entries ? undefined : new StepWriter(deps.gridDir);
+  const entries = deps.entries ? new EntryWriter(deps.gridDir) : undefined;
   let done = 0, stockDays = 0, skipped = 0;
   await pool(plan, deps.concurrency ?? 4, async (p) => {
     const parts: Candles[] = [];
@@ -183,21 +213,35 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
       if (i === undefined || !n) { skipped++; continue; }
       const cut = dailyDates.findIndex((x) => x >= date), end = cut < 0 ? dailyDates.length : cut;
       const daily: Candles = { t: p.daily.t.slice(0, end), o: p.daily.o.slice(0, end), h: p.daily.h.slice(0, end), l: p.daily.l.slice(0, end), c: p.daily.c.slice(0, end), v: p.daily.v.slice(0, end) };
-      const r = iter18Day({ date, history: sess.slice(Math.max(0, i - 20), i), day: sess[i].bars, nifty: n.bars, daily, riskInr: DEFAULT_PARAMS.riskInr, pocRows: DEFAULT_PARAMS.pocRows, wide: deps.wide });
+      const inp = { date, history: sess.slice(Math.max(0, i - 20), i), day: sess[i].bars, nifty: n.bars, daily, riskInr: DEFAULT_PARAMS.riskInr, pocRows: DEFAULT_PARAMS.pocRows, wide: deps.wide };
+      if (entries) {
+        const e = iter21Day(inp);
+        if (!e.rows.length) continue;
+        grid.add(p.symbol, date, e.rows, deps.wide ? [narrow ? 1 : 0] : []);
+        entries.add(p.symbol, date, e.recs);
+        stockDays++;
+        continue;
+      }
+      const r = iter18Day(inp);
       if (!r.rows.length) continue;
       // grid.add is synchronous: the row numbers below are this stock-day's rows
       const first = grid.rows;
       grid.add(p.symbol, date, r.rows, deps.wide ? [narrow ? 1 : 0] : []);
       if (grid.rows > 16_000_000) throw new Error('more than 16 million rows: steps.bin row numbers would lose precision');
-      r.steps.forEach((rec, j) => steps.add(first + r.stepRow[j], rec));
+      r.steps.forEach((rec, j) => steps!.add(first + r.stepRow[j], rec));
       stockDays++;
     }
     done++;
     await status(`${band}: building the dataset`, done, plan.length);
   });
   grid.close({ runId, from: fromAll, to, mid: to, riskInr: DEFAULT_PARAMS.riskInr });
-  steps.close();
-  log(`${band} dataset: ${grid.rows} rows, ${steps.rows} looks, ${stockDays} stock-days (skipped ${skipped})`);
-  await putJson(deps.store, deps.statusKey ?? I18_STATUS_KEY, { runId, state: 'running', phase: `${band} dataset done; training the entry models on ${grid.rows.toLocaleString('en-IN')} moments, then the exit models on ${steps.rows.toLocaleString('en-IN')} looks (several hours)`, startedAt, updatedAt: now() } satisfies RunStatus);
-  return { rows: grid.rows, stocks: plan.length, stockDays, looks: steps.rows };
+  steps?.close();
+  entries?.close();
+  const looks = steps?.rows ?? entries?.rows ?? 0;
+  log(`${band} dataset: ${grid.rows} rows, ${looks} ${entries ? 'entry records' : 'looks'}, ${stockDays} stock-days (skipped ${skipped})`);
+  const phase = entries
+    ? `${band} dataset done; training the models on ${grid.rows.toLocaleString('en-IN')} moments (5 draws, a few hours), then the entries are compared`
+    : `${band} dataset done; training the entry models on ${grid.rows.toLocaleString('en-IN')} moments, then the exit models on ${looks.toLocaleString('en-IN')} looks (several hours)`;
+  await putJson(deps.store, deps.statusKey ?? I18_STATUS_KEY, { runId, state: 'running', phase, startedAt, updatedAt: now() } satisfies RunStatus);
+  return { rows: grid.rows, stocks: plan.length, stockDays, looks };
 }
