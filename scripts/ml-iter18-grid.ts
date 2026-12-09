@@ -17,9 +17,13 @@ import { runIter18Grid } from '../lib/ml/iter18Job';
 import { I18_STATUS_KEY } from '../lib/ml/iter18Meta';
 import { I19_STATUS_KEY } from '../lib/ml/iter19Meta';
 import { I20_STATUS_KEY } from '../lib/ml/iter20Meta';
+import { I21_STATUS_KEY } from '../lib/ml/iter21Meta';
 
-/** STATUS=iter19 / iter20: the same datasets built for that iteration's intraday part (its progress shows on its card) */
-const STATUS_KEY = process.env.STATUS === 'iter19' ? I19_STATUS_KEY : process.env.STATUS === 'iter20' ? I20_STATUS_KEY : I18_STATUS_KEY;
+/** STATUS=iter19 / iter20 / iter21: the same datasets built for that iteration's intraday part (its progress shows on its card).
+ *  iter21 writes entry.bin (the entry moved up) instead of steps.bin, and with BAND=narrow takes the Run button's token itself
+ *  (it is the only Dhan job of that run: no handoff). */
+const ITER21 = process.env.STATUS === 'iter21';
+const STATUS_KEY = process.env.STATUS === 'iter19' ? I19_STATUS_KEY : process.env.STATUS === 'iter20' ? I20_STATUS_KEY : ITER21 ? I21_STATUS_KEY : I18_STATUS_KEY;
 
 const store = { get: getChunk, put: putChunk };
 const BANDS = ['narrow', 'wide'] as const;
@@ -51,14 +55,18 @@ async function main() {
     return;
   }
   if (!(BANDS as readonly string[]).includes(band)) throw new Error(`BAND must be handoff, narrow or wide (got "${band}").`);
-  const token = await takeToken(pendingKey(`${runId}-${band}`));
+  const token = await takeToken(pendingKey(ITER21 ? runId : `${runId}-${band}`));
   if (!token) throw new Error('No Dhan token was handed over for this band (press Run again on Algo Lab).');
   console.log(`::add-mask::${token}`);
+  if (ITER21) {
+    const want = process.env.DHAN_CLIENT_ID?.trim();
+    if (want && clientIdFromToken(token) !== want) throw new Error('The Dhan token belongs to a different Dhan account than DHAN_CLIENT_ID.');
+  }
   const prev = await getJson<RunStatus>(store, STATUS_KEY);
   const startedAt = prev?.runId === runId ? prev.startedAt : Date.now();
   const r = await runIter18Grid(runId, startedAt, {
     store, dhan: new DhanClient({ token }), fetchText, gridDir: process.env.ML_DIR ?? 'ml-data', minGapMs: 500, wide: band === 'wide', statusKey: STATUS_KEY,
-    override: process.env.OVERRIDE === 'true', log: (m) => console.log(m),
+    override: process.env.OVERRIDE === 'true', log: (m) => console.log(m), entries: ITER21,
   });
   console.log(`done (${band}): ${r.rows} rows, ${r.stocks} stocks, ${r.stockDays} stock-days, ${r.looks} looks`);
 }

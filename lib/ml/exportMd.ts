@@ -1,5 +1,6 @@
 import { relabelSized } from './sized';
 import type { Iter20 } from './iter20';
+import type { Iter21 } from './iter21';
 /**
  * One Algo Lab iteration as a Markdown file, for pasting into a chat with Claude: everything the Algo Lab page shows for
  * every version (not only the one open on screen). Built from the same JSON the page loads, so nothing new is fetched.
@@ -77,7 +78,7 @@ export interface ExportIter19 {
   intradayMissing?: string;
 }
 export interface ExportMl {
-  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; runId: string; code?: string | null; createdAt: number; changes?: string[];
+  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; iter21?: Iter21; runId: string; code?: string | null; createdAt: number; changes?: string[];
   period?: { from: string; to: string }; examFrom?: string; rows?: number; stocks?: number; days?: number; narrowStocks?: number;
   setup?: { maxPerDay?: number; maxPerSide?: number; riskInr?: number; trainMonths?: number; valMonths?: number };
   best?: string; locked?: string; strategies: Strat[];
@@ -245,7 +246,34 @@ function iter20Md(raw: ExportMl, it: Iter20): string {
   return parts.join('\n\n') + '\n';
 }
 
+/** iteration 21: iteration 10 with the entry moved up by the charges */
+function iter21Md(raw: ExportMl, x: Iter21): string {
+  const when = new Date(raw.createdAt).toISOString().slice(0, 16).replace('T', ' ');
+  const pc = (v: number | null | undefined) => (v == null ? '–' : `${Math.round(v * 100)}%`);
+  return [
+    `# Algo Lab iteration ${raw.iteration} — run ${raw.runId}`,
+    `- Run: ${when} UTC · code ${raw.code ?? '–'}${x.period ? `\n- Data: ${x.period.from} to ${x.period.to} · ${x.stocks ?? '–'} stocks (₹250–340) · draws: ${x.draws.join(', ')}` : ''}`,
+    '## What changed\n' + (raw.changes ?? []).map((c) => `- ${c}`).join('\n'),
+    `## Verdict (rule fixed before the run)\n**${x.verdict.outcome}**: ${x.verdict.message}`,
+    `## Were the missed orders the winners?\n${x.selection.message}`,
+    `## Check\n- ${x.check.simSame} of ${x.check.signals} signals simulated exactly as the walk-forward scored them; ${x.check.missing} without an entry record\n- Charges per trade at ₹300 risk: median ${f(x.check.cTicks.median, 0)} ticks (10th–90th percentile ${f(x.check.cTicks.p10, 0)}–${f(x.check.cTicks.p90, 0)})`,
+    '## Every version (R of iteration 10\'s risk, after costs; an unfilled order = 0R)\n' + table(
+      ['id', 'Version', 'Filled', 'R/filled trade', 'R/month all', 'Decide R/month', 'Exam R/month', 'Untouched R/month', 'Shadow R/month', 'Iter 10 on filled', 'Iter 10 on missed', 'Deepest drop', 'R per R of drop', 'Worst month', '₹/month at ₹300', 'Draws (exam R/month)', 'Rule'],
+      x.table.map((y) => {
+        const v = x.versions.find((z) => z.id === y.id);
+        return [y.id, y.name, `${pc(y.all.fillRate)} (${y.all.fills}/${y.all.signals})`, r(y.all.rFill), f(y.all.rMonth), f(y.dev.rMonth), y.exam.signals ? f(y.exam.rMonth) : '–',
+          y.untouched.signals ? `${f(y.untouched.rMonth)} (${y.untouched.signals})` : '–', y.shadow.signals ? f(y.shadow.rMonth) : '–',
+          y.id === x.control ? '–' : r(y.all.filledCtrl), y.id === x.control || !y.all.missed ? '–' : r(y.all.missedCtrl),
+          `${f(y.all.maxDD, 1)}R`, f(y.all.pain), `${f(y.all.worstMonth, 1)}R`, inr(y.money.perMonth300),
+          Object.entries(y.draws).map(([k, d]) => `${k} ${f(d.examRMonth)}`).join(', '), y.id === x.control ? 'control' : v?.pass ? 'PASS' : 'fail'];
+      })),
+    '## The rule, version by version\n' + x.versions.map((v) => `- **${v.id}** (${v.pass ? 'PASS' : 'fail'}): ${v.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}`).join('\n'),
+    '## R by month\n' + x.table.map((y) => `- ${y.id}: ${Object.entries(y.byMonth).map(([m, v]) => `${m} ${f(v, 1)}R`).join(' · ')}`).join('\n'),
+  ].join('\n\n') + '\n';
+}
+
 export function mlToMarkdown(raw: ExportMl): string {
+  if (raw.iter21) return iter21Md(raw, raw.iter21);
   if (raw.iter20) return iter20Md(raw, raw.iter20);
   if (raw.iter19) return iter19Md(raw, raw.iter19);
   const ml = relabelSized(raw); // sized versions: money and labels at their own size (lib/ml/sized.ts)
