@@ -21,10 +21,9 @@ function flatDay(px: number, edits: Record<number, Partial<Bar>> = {}) {
 }
 const F = { slip: 1, through: 1, stopPct: 0.04, fast: 0, outSlip: 1 };
 
-test('iter21: the Run button starts iteration 21 first, and the Python side and workflow are the same iteration', () => {
+test('iter21: the Run button can still start iteration 21, and the Python side and workflow are the same iteration', () => {
   const card = readFileSync('components/algo/RunIterationCard.tsx', 'utf8');
-  const first = /export const RUNNABLE = \[\s*\{ iteration: (\w+), route: '([^']+)'/.exec(card)!;
-  assert.deepEqual([first[1], first[2]], ['I21_ITERATION', '/api/algo/iter21']); // the newest iteration is the one Run button
+  assert.ok(card.includes("{ iteration: I21_ITERATION, route: '/api/algo/iter21', question: I21_QUESTION }")); // still in the dropdown
   const wf = readFileSync('.github/workflows/algo-lab-21.yml', 'utf8');
   for (const s of ['STATUS: iter21', 'BAND: narrow', 'scripts/ml_iter21.py ml-data merge', 'scripts/ml-iter21-upload.ts', 'name: entry-i21']) assert.ok(wf.includes(s), s);
   const route = readFileSync('app/api/algo/iter21/route.ts', 'utf8');

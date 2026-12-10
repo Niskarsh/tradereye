@@ -18,12 +18,15 @@ import { I18_STATUS_KEY } from '../lib/ml/iter18Meta';
 import { I19_STATUS_KEY } from '../lib/ml/iter19Meta';
 import { I20_STATUS_KEY } from '../lib/ml/iter20Meta';
 import { I21_STATUS_KEY } from '../lib/ml/iter21Meta';
+import { I22_STATUS_KEY } from '../lib/ml/iter22Meta';
 
 /** STATUS=iter19 / iter20 / iter21: the same datasets built for that iteration's intraday part (its progress shows on its card).
  *  iter21 writes entry.bin (the entry moved up) instead of steps.bin, and with BAND=narrow takes the Run button's token itself
  *  (it is the only Dhan job of that run: no handoff). */
 const ITER21 = process.env.STATUS === 'iter21';
-const STATUS_KEY = process.env.STATUS === 'iter19' ? I19_STATUS_KEY : process.env.STATUS === 'iter20' ? I20_STATUS_KEY : ITER21 ? I21_STATUS_KEY : I18_STATUS_KEY;
+/** iter22: the dataset only (no steps.bin), token handed over by the swing data job (HANDOFF_BANDS=wide) */
+const ITER22 = process.env.STATUS === 'iter22';
+const STATUS_KEY = process.env.STATUS === 'iter19' ? I19_STATUS_KEY : process.env.STATUS === 'iter20' ? I20_STATUS_KEY : ITER21 ? I21_STATUS_KEY : ITER22 ? I22_STATUS_KEY : I18_STATUS_KEY;
 
 const store = { get: getChunk, put: putChunk };
 const BANDS = ['narrow', 'wide'] as const;
@@ -66,7 +69,7 @@ async function main() {
   const startedAt = prev?.runId === runId ? prev.startedAt : Date.now();
   const r = await runIter18Grid(runId, startedAt, {
     store, dhan: new DhanClient({ token }), fetchText, gridDir: process.env.ML_DIR ?? 'ml-data', minGapMs: 500, wide: band === 'wide', statusKey: STATUS_KEY,
-    override: process.env.OVERRIDE === 'true', log: (m) => console.log(m), entries: ITER21,
+    override: process.env.OVERRIDE === 'true', log: (m) => console.log(m), entries: ITER21, plain: ITER22,
   });
   console.log(`done (${band}): ${r.rows} rows, ${r.stocks} stocks, ${r.stockDays} stock-days, ${r.looks} looks`);
 }

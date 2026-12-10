@@ -8,6 +8,7 @@ import { monthsNeeded, screenerDays, SCREENER } from '../setups/universe';
 import { getJson, monthKey, putJson, type RunStatus, type Store } from '../setups/store';
 import { NIFTY500 } from '../setups/job';
 import { GridWriter } from './writer';
+import { gridDay } from './grid';
 import { etfSymbols, inLiveWindow, istDate, istMinute, wideDays } from './wide';
 import { I18_STEP_COLS, iter18Day } from './iter18';
 import { I18_STATUS_KEY } from './iter18Meta';
@@ -51,6 +52,8 @@ export interface I18Deps {
   statusKey?: string;
   /** (iteration 21) write entry.bin (lib/ml/iter21Sim.ts: F's moments with the entry moved up) instead of steps.bin */
   entries?: boolean;
+  /** (iteration 22) the dataset only: no steps.bin, no entry.bin */
+  plain?: boolean;
 }
 
 async function pool<T>(items: T[], n: number, fn: (x: T, i: number) => Promise<void>) {
@@ -196,7 +199,7 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
   }
 
   const grid = new GridWriter(deps.gridDir, deps.wide ? ['inNarrow'] : []);
-  const steps = deps.entries ? undefined : new StepWriter(deps.gridDir);
+  const steps = deps.entries || deps.plain ? undefined : new StepWriter(deps.gridDir);
   const entries = deps.entries ? new EntryWriter(deps.gridDir) : undefined;
   let done = 0, stockDays = 0, skipped = 0;
   await pool(plan, deps.concurrency ?? 4, async (p) => {
@@ -214,6 +217,13 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
       const cut = dailyDates.findIndex((x) => x >= date), end = cut < 0 ? dailyDates.length : cut;
       const daily: Candles = { t: p.daily.t.slice(0, end), o: p.daily.o.slice(0, end), h: p.daily.h.slice(0, end), l: p.daily.l.slice(0, end), c: p.daily.c.slice(0, end), v: p.daily.v.slice(0, end) };
       const inp = { date, history: sess.slice(Math.max(0, i - 20), i), day: sess[i].bars, nifty: n.bars, daily, riskInr: DEFAULT_PARAMS.riskInr, pocRows: DEFAULT_PARAMS.pocRows, wide: deps.wide };
+      if (deps.plain) {
+        const rows = gridDay(inp);
+        if (!rows.length) continue;
+        grid.add(p.symbol, date, rows, deps.wide ? [narrow ? 1 : 0] : []);
+        stockDays++;
+        continue;
+      }
       if (entries) {
         const e = iter21Day(inp);
         if (!e.rows.length) continue;
@@ -239,7 +249,9 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
   entries?.close();
   const looks = steps?.rows ?? entries?.rows ?? 0;
   log(`${band} dataset: ${grid.rows} rows, ${looks} ${entries ? 'entry records' : 'looks'}, ${stockDays} stock-days (skipped ${skipped})`);
-  const phase = entries
+  const phase = deps.plain
+    ? `${band} dataset done; training the models on ${grid.rows.toLocaleString('en-IN')} moments (5 draws, a few hours)`
+    : entries
     ? `${band} dataset done; training the models on ${grid.rows.toLocaleString('en-IN')} moments (5 draws, a few hours), then the entries are compared`
     : `${band} dataset done; training the entry models on ${grid.rows.toLocaleString('en-IN')} moments, then the exit models on ${looks.toLocaleString('en-IN')} looks (several hours)`;
   await putJson(deps.store, deps.statusKey ?? I18_STATUS_KEY, { runId, state: 'running', phase, startedAt, updatedAt: now() } satisfies RunStatus);

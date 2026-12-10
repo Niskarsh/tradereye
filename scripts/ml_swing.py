@@ -311,6 +311,8 @@ def portfolio(dt, ind, cand, sim, mode, rng):
                 continue
             cap = min(slot, LIQ_SHARE * turn[r.t, r.s])
             q = np.floor(cap / r.entry)
+            if m.get('riskPct'):  # risk-sized (iteration 22): the stop loses at most this share of the capital, within the slot
+                q = min(q, np.floor(m['riskPct'] * m['capital'] / r.dist))
             if q < 1:
                 continue
             keep.append(i)
