@@ -1,7 +1,7 @@
 /**
  * Algo Lab iteration 19, step 1 (.github/workflows/algo-lab-19.yml): daily candles for the swing test (lib/ml/swingJob.ts). The repo is
  * public, so this prints progress only, never the token.
- * Env: RUN_ID, ML_DIR, OVERRIDE, AWS_*, DHAN_CLIENT_ID (optional: the token must belong to this account), STATUS (iter20 / iter22),
+ * Env: RUN_ID, ML_DIR, OVERRIDE, AWS_*, DHAN_CLIENT_ID (optional: the token must belong to this account), STATUS (iter20 / iter22 / iter23),
  * HANDOFF_BANDS ('true' = a token copy for both intraday band jobs, 'narrow' / 'wide' = for that job only)
  */
 import { DhanClient, DhanError, clientIdFromToken } from '../lib/dhan';
@@ -11,9 +11,10 @@ import { runIter19Data } from '../lib/ml/swingJob';
 import { I19_STATUS_KEY } from '../lib/ml/iter19Meta';
 import { I20_STATUS_KEY } from '../lib/ml/iter20Meta';
 import { I22_STATUS_KEY } from '../lib/ml/iter22Meta';
+import { I23_STATUS_KEY } from '../lib/ml/iter23Meta';
 
 /** STATUS=iter20: the same step for iteration 20 (its progress shows on iteration 20's card) */
-const STATUS_KEY = process.env.STATUS === 'iter20' ? I20_STATUS_KEY : process.env.STATUS === 'iter22' ? I22_STATUS_KEY : I19_STATUS_KEY;
+const STATUS_KEY = process.env.STATUS === 'iter20' ? I20_STATUS_KEY : process.env.STATUS === 'iter22' ? I22_STATUS_KEY : process.env.STATUS === 'iter23' ? I23_STATUS_KEY : I19_STATUS_KEY;
 
 const store = { get: getChunk, put: putChunk };
 

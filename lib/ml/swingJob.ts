@@ -2,6 +2,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DhanError, parseScripMaster, SCRIP_MASTER_URL, type Candles, type DhanClient } from '../dhan';
 import { joinCandles } from '../candles/store';
+import { cachedDaily } from '../candles/dailyCache';
 import { getJson, mlIterKey, ML_LEDGER_KEY, putJson, type RunStatus, type Store } from '../setups/store';
 import { NIFTY500 } from '../setups/job';
 import { etfSymbols, inLiveWindow } from './wide';
@@ -113,24 +114,32 @@ export async function runIter19Data(runId: string, startedAt: number, deps: I19D
   const etfs = etfSymbols(csv);
   const universe = [...parseScripMaster(csv).entries()].filter(([s, id]) => id && !etfs.has(s) && (!deps.onlySymbols || deps.onlySymbols.includes(s))).map(([symbol, securityId]) => ({ symbol, securityId }));
   const today = new Date(now() + IST).toISOString().slice(0, 10);
-  const ranges = chunks(I19_FROM, today);
-  // one stock's candles, piece by piece. A piece Dhan refuses (a stock listed later has no 2015-2018 candles) is skipped,
+    // one stock's candles, piece by piece. A piece Dhan refuses (a stock listed later has no 2015-2018 candles) is skipped,
   // not the whole stock (iteration 19 lost 1,064 stocks that way); a candle outside the piece asked for is dropped (a wrong
   // date must never land in another year: iteration 19's 2015-2018 candles came back dated 2025-2028)
   let piecesSkipped = 0, outside = 0;
+  // the S3 copy first (lib/candles/dailyCache.ts): only the days since the last run are asked of Dhan
+  let fromCache = 0;
   const daily = async (securityId: string, segment: string, instrument: string, strict = false) => {
+    const r = await cachedDaily(deps.store, securityId, segment, I19_FROM, today, (a, b) => dailyFetch(securityId, segment, instrument, strict, chunks(a, b)));
+    if (!r.fetched) fromCache++;
+    return r.c;
+  };
+  const dailyFetch = async (securityId: string, segment: string, instrument: string, strict: boolean, pieces: [string, string][]) => {
     const parts: Candles[] = [];
-    for (const [a, b] of ranges) {
+    let partial = false;
+    for (const [a, b] of pieces) {
       let c: Candles;
       try { c = await dhanCall(() => deps.dhan.daily({ securityId, segment, instrument, from: a, to: new Date(Date.parse(`${b}T00:00:00Z`) + DAY).toISOString().slice(0, 10) })); }
       catch (e) {
         if (strict || e instanceof LiveWindowError || !(e instanceof DhanError) || e.isAuth || e.isNoDataPlan || e.isRateLimited) throw e;
         piecesSkipped++;
+        partial = true;
         continue;
       }
       parts.push(inPiece(c, a, b, () => outside++));
     }
-    return joinCandles(parts);
+    return { c: joinCandles(parts), partial };
   };
   const nifty = await daily(NIFTY500.securityId, NIFTY500.segment, NIFTY500.instrument, true);
   const dates = [...new Set(nifty.t.map(dateOf))].sort();
@@ -167,7 +176,7 @@ export async function runIter19Data(runId: string, startedAt: number, deps: I19D
   log(`daily candles: ${symbols.length} stocks, ${rows} stock-days (${failed} stocks failed)`);
 
   // results days: NSE's board-meeting calendar (often refuses cloud machines: then the results setup is left out)
-  const notes: Record<string, unknown> = { stocksFailed: failed, piecesSkipped, candlesOutsidePiece: outside };
+  const notes: Record<string, unknown> = { stocksFailed: failed, piecesSkipped, candlesOutsidePiece: outside, fromCache };
   let results: Record<string, string[]> = {};
   if (deps.results !== false) {
     await status('Results days: NSE\'s board-meeting calendar', undefined, undefined, true);
