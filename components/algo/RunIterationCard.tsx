@@ -28,7 +28,8 @@ type Info = { status: RunStatus | null; active: boolean };
 
 /**
  * One Run card for Algo Lab research runs. It shows the newest iteration; an older one can be picked from the dropdown
- * under "Run an older iteration" (so it is never pressed by mistake). If any of them is running, the card shows that one.
+ * under "Run an older iteration" (so it is never pressed by mistake). If any of them is running, the card opens on that one;
+ * another can be picked and started once the running one's dataset is done (only its download shares Dhan's limit).
  * Research only: Algo Live does not read these results.
  */
 export function RunIterationCard({ onDone }: { onDone: () => void }) {
@@ -73,14 +74,21 @@ export function RunIterationCard({ onDone }: { onDone: () => void }) {
       setInfos((m) => ({ ...m, [cur.iteration]: { status: j.status, active: true } }));
     } catch (e) { setErr((e as Error).message); } finally { setStarting(false); }
   };
-  const anyActive = Object.values(infos).some((i) => i.active);
+  // another run blocks a new one only while it is still downloading from Dhan (they would share its request limit); once
+  // its status says the dataset is done the rest runs on GitHub alone, so a different iteration may be picked and started
+  // (only the newest iteration's route allows this; an older one still waits for any other run to finish)
+  const others = RUNNABLE.filter((r) => r.iteration !== cur.iteration && infos[r.iteration]?.active);
+  const downloading = latest ? others.find((r) => !/dataset done/i.test(infos[r.iteration]?.status?.phase ?? '')) : others[0];
+  const training = latest && !downloading ? others : [];
 
   return (
     <Card title={`Run iteration ${cur.iteration}${latest ? '' : ' (older iteration)'}`} sub={`${cur.question} Research only: Algo Live keeps its model, its list and its orders.`}
-      right={<button onClick={start} disabled={!token || starting || active} className="flex h-10 items-center gap-2 rounded-xl border border-brand-accent px-4 text-xs font-black text-brand-accent disabled:opacity-40">
+      right={<button onClick={start} disabled={!token || starting || active || !!downloading} className="flex h-10 items-center gap-2 rounded-xl border border-brand-accent px-4 text-xs font-black text-brand-accent disabled:opacity-40">
         {(starting || active) && <Loader2 className="h-4 w-4 animate-spin" />}{active ? 'Running' : 'Run'}
       </button>}>
       {!latest && <p className="text-xs font-bold text-brand-accent">You picked an older iteration. The newest is {RUNNABLE[0].iteration}.</p>}
+      {!active && downloading && <p className="text-xs text-ink-2">{latest ? `Iteration ${downloading.iteration} is still downloading from Dhan: this one can start once its dataset is done.` : `Iteration ${downloading.iteration} is running: an older iteration waits for it to finish.`}</p>}
+      {!active && training.length > 0 && <p className="text-xs text-ink-3">Iteration {training.map((r) => r.iteration).join(', ')} is training on GitHub (no Dhan use): this one can run alongside it.</p>}
       {active && status && (
         <div className="space-y-1">
           <p className="text-xs text-ink-2">{status.phase}{status.total ? ` · ${status.done ?? 0} of ${status.total}` : ''}</p>
@@ -98,11 +106,11 @@ export function RunIterationCard({ onDone }: { onDone: () => void }) {
       {err && <p className="mt-1 text-xs text-data-red-text">{err}</p>}
       <details className="mt-3 text-xs text-ink-3" open={!latest}>
         <summary className="cursor-pointer select-none">Run an older iteration</summary>
-        <select value={sel} onChange={(e) => { setSel(Number(e.target.value)); setErr(''); }} disabled={anyActive}
+        <select value={sel} onChange={(e) => { setSel(Number(e.target.value)); setErr(''); }} disabled={starting}
           className="mt-2 w-full rounded-lg border border-line bg-brand-bg px-3 py-2 text-xs text-ink sm:w-auto">
           {RUNNABLE.map((r, i) => <option key={r.iteration} value={r.iteration}>Iteration {r.iteration}{i === 0 ? ' (newest)' : ''}{infos[r.iteration]?.active ? ' · running' : ''}</option>)}
         </select>
-        {anyActive && <p className="mt-1">A run is going: wait for it to finish before picking another.</p>}
+
       </details>
     </Card>
   );
