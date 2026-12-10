@@ -57,13 +57,21 @@ export function RunIterationCard({ onDone }: { onDone: () => void }) {
         if (running) setSel(running.iteration);
       });
   }, [loadOne]);
+  // every running iteration is polled (several can run at once), not just the one picked
+  const runningKey = RUNNABLE.filter((r) => infos[r.iteration]?.active).map((r) => r.iteration).join(',');
   useEffect(() => {
-    if (!active) return;
+    if (!runningKey) return;
+    const ids = runningKey.split(',').map(Number);
     const id = setInterval(() => {
-      loadOne(cur).then((i) => { setInfos((m) => ({ ...m, [cur.iteration]: i })); if (!i.active) onDone(); }).catch(() => {});
+      for (const it of ids) {
+        const r = RUNNABLE.find((x) => x.iteration === it);
+        if (!r) continue;
+        loadOne(r).then((i) => { setInfos((m) => ({ ...m, [it]: i })); if (!i.active) onDone(); }).catch(() => {});
+      }
     }, 15000);
     return () => clearInterval(id);
-  }, [active, cur, loadOne, onDone]);
+  }, [runningKey, loadOne, onDone]);
+  const running = RUNNABLE.filter((r) => infos[r.iteration]?.active);
 
   const start = async () => {
     setStarting(true); setErr('');
@@ -89,10 +97,18 @@ export function RunIterationCard({ onDone }: { onDone: () => void }) {
       {!latest && <p className="text-xs font-bold text-brand-accent">You picked an older iteration. The newest is {RUNNABLE[0].iteration}.</p>}
       {!active && downloading && <p className="text-xs text-ink-2">{latest ? `Iteration ${downloading.iteration} is still downloading from Dhan: this one can start once its dataset is done.` : `Iteration ${downloading.iteration} is running: an older iteration waits for it to finish.`}</p>}
       {!active && training.length > 0 && <p className="text-xs text-ink-3">Iteration {training.map((r) => r.iteration).join(', ')} is training on GitHub (no Dhan use): this one can run alongside it.</p>}
-      {active && status && (
-        <div className="space-y-1">
-          <p className="text-xs text-ink-2">{status.phase}{status.total ? ` · ${status.done ?? 0} of ${status.total}` : ''}</p>
-          <ProgressBar value={status.total ? (status.done ?? 0) / status.total : undefined} />
+      {running.length > 0 && (
+        <div className="space-y-2">
+          {running.length > 1 && <p className="text-[11px] font-black uppercase tracking-widest text-ink-3">Running now · {running.length}</p>}
+          {running.map((r) => {
+            const st = infos[r.iteration]?.status;
+            return (
+              <div key={r.iteration} className="space-y-1">
+                <p className="text-xs text-ink-2">{running.length > 1 || r.iteration !== cur.iteration ? <b className="text-ink">Iteration {r.iteration}: </b> : null}{st?.phase ?? 'Starting'}{st?.total ? ` · ${st.done ?? 0} of ${st.total}` : ''}</p>
+                <ProgressBar value={st?.total ? (st.done ?? 0) / st.total : undefined} />
+              </div>
+            );
+          })}
         </div>
       )}
       {!active && status?.message && <p className={`text-xs ${status.state === 'failed' ? 'text-data-red-text' : 'text-ink-2'}`}>Last run{status.finishedAt ? ` (${new Date(status.finishedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })})` : ''}: {status.message}</p>}
