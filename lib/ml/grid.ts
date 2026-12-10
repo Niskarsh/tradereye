@@ -152,7 +152,7 @@ export const LATE_END = 360;
  * Returns R after charges and before.
  */
 export function ride(day: NonNullable<ReturnType<typeof toSlots>>, k: number, d: 1 | -1, close: number, stopPx: number, target: number | undefined, end: number, risk: number,
-  ex: { limit?: boolean; notional?: number; slip?: number; through?: number; stopPct?: number; fast?: number; outSlip?: number } = {}): { net: number; r: number } {
+  ex: { limit?: boolean; notional?: number; slip?: number; through?: number; stopPct?: number; fast?: number; outSlip?: number } = {}): { net: number; r: number; qty?: number; entry?: number } {
   // (iteration 11) realistic fills; the defaults are the fills every earlier iteration used
   const through = TICK * (ex.through ?? 1), outSlip = TICK * (ex.outSlip ?? 1);
   // a limit order rests at the close: filled (at the close) in the first minute that trades through it by a tick
@@ -175,7 +175,7 @@ export function ride(day: NonNullable<ReturnType<typeof toSlots>>, k: number, d:
   if (!(dist > 0)) return { net: NaN, r: NaN };
   const qty = ex.notional ? Math.max(1, Math.floor(ex.notional / entry)) : sizeFor(risk, dist);
   const r = ((exit - entry) * d) / dist;
-  return { net: Math.round((r - roundTripCharges(qty, entry, exit, d) / (qty * dist)) * 1000) / 1000, r: Math.round(r * 1000) / 1000 };
+  return { net: Math.round((r - roundTripCharges(qty, entry, exit, d) / (qty * dist)) * 1000) / 1000, r: Math.round(r * 1000) / 1000, qty, entry };
 }
 
 /** how far worse than the stop price a stop fills: 1 tick, or (iteration 11) a share of the price or of the range of
@@ -217,9 +217,11 @@ export interface GridInput {
   /**
    * (iteration 26's 15:09 re-check) more extra columns after those: the same realistic short with the target at `target`
    * usual daily ranges and the last exit at minute `end` of the session (360 = the 15:14 candle's close, as every column;
-   * 354 = 15:08's, out by 15:09). None by default.
+   * 354 = 15:08's, out by 15:09). (iteration 27) `risk` sizes it at that many rupees instead of the row's risk (charges
+   * at that quantity), and `out: 'position'` gives the position's rupees (quantity x entry) instead of the result.
+   * None by default.
    */
-  extraShorts?: { target: number; end: number }[];
+  extraShorts?: { target: number; end: number; risk?: number; out?: 'net' | 'position' }[];
 }
 
 /** what gridDay works out from the stock's past sessions alone (nothing of today) */
@@ -399,12 +401,17 @@ export function gridDay(inp: GridInput): number[][] {
         ride(day, k, -1, price, stop, tgt, LATE_END, risk, { slip, notional: BIG_NOTIONAL }).net];
     };
     // (iteration 11) F's short, filled as a stock of this liquidity really fills
-    const realShort = (targetAdr = NEAR_TARGET_ADR, end = LATE_END) => ride(day, k, -1, price, onTick(price + WIDE_STOP_ADR * adr, 1), onTick(price - targetAdr * adr, -1), end, risk,
-      { slip: Math.max(slip, bandTicks), through: bandTicks, stopPct: band.stopPct, fast: FAST_STOP_FRAC, outSlip: bandTicks }).net;
+    const realRide = (targetAdr = NEAR_TARGET_ADR, end = LATE_END, riskAt = risk) => ride(day, k, -1, price, onTick(price + WIDE_STOP_ADR * adr, 1), onTick(price - targetAdr * adr, -1), end, riskAt,
+      { slip: Math.max(slip, bandTicks), through: bandTicks, stopPct: band.stopPct, fast: FAST_STOP_FRAC, outSlip: bandTicks });
+    const realShort = (targetAdr = NEAR_TARGET_ADR, end = LATE_END) => realRide(targetAdr, end).net;
+    const extra = (x: { target: number; end: number; risk?: number; out?: 'net' | 'position' }) => {
+      const r = realRide(x.target, x.end, x.risk ?? risk);
+      return x.out === 'position' ? (r.qty ?? NaN) * (r.entry ?? NaN) : r.net;
+    };
     const [wLl, cLl] = cheap(1, false), [wSl, cSl] = cheap(-1, false), [wLb, cLb] = cheap(1, true), [wSb, cSb] = cheap(-1, true);
     out.push([k, ...ML_KEYS.map((f) => (Number.isFinite(x[f]) ? x[f] : NaN)), lg.net, sh.net, lg.r, sh.r,
       wl.net, ws.net, wl.r, ws.r, cl.net, cs.net, cl.r, cs.r, pct(day.c[LATE_END - 1], price),
-      wLl, wSl, wLb, wSb, cLl, cSl, cLb, cSb, ...shortTo(NEAR_TARGET_ADR), ...shortTo(FAR_TARGET_ADR), avgVol, realShort(), ...(inp.extraTargets ?? []).map((t) => realShort(t)), ...(inp.extraShorts ?? []).map((x) => realShort(x.target, x.end))]);
+      wLl, wSl, wLb, wSb, cLl, cSl, cLb, cSb, ...shortTo(NEAR_TARGET_ADR), ...shortTo(FAR_TARGET_ADR), avgVol, realShort(), ...(inp.extraTargets ?? []).map((t) => realShort(t)), ...(inp.extraShorts ?? []).map(extra)]);
   }
   return out;
 }

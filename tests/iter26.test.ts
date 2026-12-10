@@ -14,8 +14,7 @@ import { I26_TARGETS, I26_TARGET_COLS } from '../lib/ml/iter26Meta';
 
 test('iter26: Run button, workflow, route, Python and the data scripts agree', () => {
   const card = readFileSync('components/algo/RunIterationCard.tsx', 'utf8');
-  const first = /export const RUNNABLE = \[\s*\{ iteration: (\w+), route: '([^']+)'/.exec(card)!;
-  assert.deepEqual([first[1], first[2]], ['I26_ITERATION', '/api/algo/iter26']);
+  assert.ok(card.includes("{ iteration: I26_ITERATION, route: '/api/algo/iter26'"), 'still in the dropdown');
   assert.equal(Number(/^ITERATION = (\d+)/m.exec(readFileSync('scripts/ml_iter26.py', 'utf8'))![1]), I26_ITERATION);
   const wf = readFileSync('.github/workflows/algo-lab-26.yml', 'utf8');
   for (const s of ['STATUS: iter26', 'HANDOFF_BANDS: wide', 'BAND: wide', 'name: daily-i26', 'scripts/ml_iter26.py ml-data ${{ matrix.shard }}', 'scripts/ml_iter26.py ml-data merge', 'scripts/ml-iter26-upload.ts', 'pattern: i26-*', 'group: algo-lab-26'])

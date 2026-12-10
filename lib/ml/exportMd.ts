@@ -6,6 +6,7 @@ import type { I23Block, I23Weight, Iter23 } from './iter23Result';
 import type { Iter24 } from './iter24';
 import type { Iter25 } from './iter25Result';
 import type { Iter26 } from './iter26';
+import type { Iter27 } from './iter27';
 /**
  * One Algo Lab iteration as a Markdown file, for pasting into a chat with Claude: everything the Algo Lab page shows for
  * every version (not only the one open on screen). Built from the same JSON the page loads, so nothing new is fetched.
@@ -83,7 +84,7 @@ export interface ExportIter19 {
   intradayMissing?: string;
 }
 export interface ExportMl {
-  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; iter21?: Iter21; iter22?: Iter22; iter23?: Iter23; iter24?: Iter24; iter25?: Iter25; iter26?: Iter26; runId: string; code?: string | null; createdAt: number; changes?: string[];
+  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; iter21?: Iter21; iter22?: Iter22; iter23?: Iter23; iter24?: Iter24; iter25?: Iter25; iter26?: Iter26; iter27?: Iter27; runId: string; code?: string | null; createdAt: number; changes?: string[];
   period?: { from: string; to: string }; examFrom?: string; rows?: number; stocks?: number; days?: number; narrowStocks?: number;
   setup?: { maxPerDay?: number; maxPerSide?: number; riskInr?: number; trainMonths?: number; valMonths?: number };
   best?: string; locked?: string; strategies: Strat[];
@@ -420,7 +421,28 @@ function iter26Md(raw: ExportMl, x: Iter26): string {
   ].filter(Boolean).join('\n\n') + '\n';
 }
 
+/** iteration 27: how far TP2 scales */
+function iter27Md(raw: ExportMl, x: Iter27): string {
+  const when = new Date(raw.createdAt).toISOString().slice(0, 16).replace('T', ' ');
+  const pc = (v: number | null) => (v == null ? '–' : `${(v * 100).toFixed(3)}%`);
+  return [
+    `# Algo Lab iteration ${raw.iteration} — run ${raw.runId}`,
+    `- Run: ${when} UTC · code ${raw.code ?? '–'}${x.period ? `\n- Data: ${x.period.from} to ${x.period.to} · ${x.stocks ?? '–'} stocks (₹250–1000) · draws: ${x.draws.join(', ')}` : ''}`,
+    '## What changed\n' + (raw.changes ?? []).map((c) => `- ${c}`).join('\n'),
+    `## Verdict (rule fixed before the run)\n**${x.verdict.outcome}**: ${x.verdict.message}`,
+    '## Every size (R of that size\'s risk, after its charges and market impact, out by 15:09)\n' + table(
+      ['id', 'Version', 'Decide R/month', 'Decide R/trade', 't', 'R/month all', 'Exam R/month', 'Untouched', 'Draws (decide R/month)', 'Worst month', 'Deepest drop', '₹/month', 'Capital max', 'Capital 95% of days', 'Order vs turnover (median / max)', 'Rule'],
+      x.table.map((y) => [y.id, y.name, `${f(y.dev.rMonth)} (${y.dev.n})`, r(y.dev.netR), f(y.dev.t, 1), f(y.all.rMonth), y.exam.n ? `${f(y.exam.rMonth)} (${y.exam.n})` : '–',
+        y.untouched.n ? `${r(y.untouched.netR)} (t ${f(y.untouched.t, 1)}, ${y.untouched.n})` : '–', Object.entries(y.draws).map(([k, d]) => `${k} ${f(d)}`).join(', '),
+        `${f(y.all.worstMonth, 1)}R`, `${f(y.all.maxDD, 1)}R`, inr(y.money.perMonth), inr(y.capital.max), inr(y.capital.p95), `${pc(y.orderShare.median)} / ${pc(y.orderShare.max)}`,
+        x.versions.find((v) => v.id === y.id)?.pass ? 'PASS' : y.version === 'C' ? 'C' : 'fail'])),
+    '## The rule, size by size\n' + x.versions.map((v) => `- **${v.id}** (${v.pass ? 'PASS' : 'fail'}): ${v.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}`).join('\n'),
+    '## R by month\n' + x.table.map((y) => `- ${y.id}: ${Object.entries(y.byMonth).map(([m, v]) => `${m} ${f(v, 1)}R`).join(' · ')}`).join('\n'),
+  ].filter(Boolean).join('\n\n') + '\n';
+}
+
 export function mlToMarkdown(raw: ExportMl): string {
+  if (raw.iter27) return iter27Md(raw, raw.iter27);
   if (raw.iter26) return iter26Md(raw, raw.iter26);
   if (raw.iter25) return iter25Md(raw, raw.iter25);
   if (raw.iter24) return iter24Md(raw, raw.iter24);

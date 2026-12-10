@@ -19,6 +19,8 @@ import type { Iter24 } from '@/lib/ml/iter24';
 import { Iter25Card } from '@/components/algo/Iter25Card';
 import type { Iter25 } from '@/lib/ml/iter25Result';
 import { Iter26Card } from '@/components/algo/Iter26Card';
+import { Iter27Card } from '@/components/algo/Iter27Card';
+import type { Iter27 } from '@/lib/ml/iter27';
 import type { Iter26 } from '@/lib/ml/iter26';
 import type { WideBlock, WideCell, WideLiquid } from '@/lib/ml/wide';
 import { exportFileName, mlToMarkdown, type ExportMl } from '@/lib/ml/exportMd';
@@ -86,6 +88,7 @@ interface Ml {
   iter24?: Iter24;
   iter25?: Iter25;
   iter26?: Iter26;
+  iter27?: Iter27;
   narrowStocks?: number;
   volChoice?: { id: string | null; name: string | null; rule: { netR: number; t: number; n: number }; order: string[]; tried: { id: string; name: string; netR: number; t: number; n: number; perMonth?: number | null; ok: boolean }[] } | null;
   capChoice?: { id: string | null; name: string | null; rule: { netR: number; t: number }; order: string[]; tried: { id: string; name: string; netR: number; t: number; n: number; ok: boolean }[] } | null;
@@ -887,6 +890,15 @@ export default function AlgoPage() {
         {err && <p className="text-xs text-data-red-text">{err}</p>}
         {ml === undefined && !err && <p className="flex items-center gap-2 text-xs text-ink-3"><Loader2 className="h-4 w-4 animate-spin" />Loading…</p>}
         {ml === null && <Card title="No results yet" sub="Made by the backtest run: press Re-run on My Analysis → My Setups. The model step adds about an hour after the backtest."><span /></Card>}
+        {ml && ml.v === 3 && ml.iter27 && (
+          <>
+            <Card title={`Iteration ${ml.iteration}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
+              <ul className="list-disc space-y-1 pl-4 text-xs text-ink-2">{(ml.changes ?? []).map((c) => <li key={c}>{c}</li>)}</ul>
+              {ml.code && <p className="mt-1 text-[11px] text-ink-3">Code version {codeLink(ml.code)} (also tagged algo-iter-{ml.iteration}-{ml.runId} on GitHub).</p>}
+            </Card>
+            <Iter27Card it={ml.iter27} />
+          </>
+        )}
         {ml && ml.v === 3 && ml.iter26 && (
           <>
             <Card title={`Iteration ${ml.iteration}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
