@@ -1,0 +1,73 @@
+# Algo Lab iteration 26, 15:09 re-check: the very trades C (1R target) and TP2 (2R target) took in iteration 26's last
+# finished run, ridden again with the last exit at 15:09 (Dhan squares off at 15:10) instead of the backtest's 15:15.
+# Small: no Dhan token and no models. The trades come from that run's files (kept 2 days), the candles from S3.
+# Started only by the Run button on Algo Lab. Research only: its result goes only to the iteration ledger.
+#
+# The repo is public, so this log is public: the jobs print progress only.
+name: Algo Lab iteration 26 (15:09 re-check)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run id (set by tradereye's Run button)
+        required: true
+        type: string
+
+concurrency:
+  group: algo-lab-26-exit
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read  # to read iteration 26's run files
+
+jobs:
+  recheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet numpy pandas scikit-learn
+      - name: Iteration 26's trades (its last finished run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p ml-data/run
+          id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow algo-lab-26.yml --status success -L 1 --json databaseId -q '.[0].databaseId')
+          if [ -z "$id" ]; then echo "no finished iteration 26 run"; exit 1; fi
+          echo "iteration 26 run $id"
+          gh run download "$id" -R "$GITHUB_REPOSITORY" -p 'i26-main' -p 'i26-seed*' -D ml-data/run
+          find ml-data/run -name 'i26-main.json' -o -name 'i26-seed*.json' | xargs -I{} cp {} ml-data/
+          python scripts/ml_iter26_exit.py ml-data trades
+      - name: Ride them again from S3 (15:15 and 15:09)
+        run: npx --yes tsx@4 scripts/ml-iter26-exit.ts
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_S3_BUCKET_NAME: ${{ secrets.S3_BUCKET }}
+          NODE_OPTIONS: --max-old-space-size=6144
+          ML_DIR: ml-data
+      - name: TP2 against C, out by 15:09
+        run: python scripts/ml_iter26_exit.py ml-data merge
+      - name: File the result
+        if: ${{ always() }}
+        run: npx --yes tsx@4 scripts/ml-iter26-upload.ts
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_S3_BUCKET_NAME: ${{ secrets.S3_BUCKET }}
+          ML_DIR: ml-data

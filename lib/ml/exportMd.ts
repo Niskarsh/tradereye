@@ -407,7 +407,7 @@ function iter26Md(raw: ExportMl, x: Iter26): string {
     `# Algo Lab iteration ${raw.iteration} — run ${raw.runId}`,
     `- Run: ${when} UTC · code ${raw.code ?? '–'}${x.period ? `\n- Data: ${x.period.from} to ${x.period.to} · ${x.stocks ?? '–'} stocks (₹250–1000) · ${x.stocksPerDay ?? '–'} on the full list a day · draws: ${x.draws.join(', ')}` : ''}`,
     '## What changed\n' + (raw.changes ?? []).map((c) => `- ${c}`).join('\n'),
-    `## Verdict (rule fixed before the run)\n**${x.verdict.outcome}**: ${x.verdict.message}\n\n- Sizing tested on: ${x.stages.base} · streak cuts on: ${x.stages.sizing} · streak version that passed: ${x.stages.streak ?? 'none'}`,
+    `## Verdict (rule fixed before the run)\n**${x.verdict.outcome}**: ${x.verdict.message}\n\n${x.check ? `- Check: the 15:15 ride redone matched the run on ${(x.check.matched * 100).toFixed(1)}% of ${x.check.trades} trades` : `- Sizing tested on: ${x.stages.base} · streak cuts on: ${x.stages.sizing} · streak version that passed: ${x.stages.streak ?? 'none'}`}`,
     '## Every version (R of ₹300 after costs; a 1.5x trade that hits its stop is -1.5R)\n' + table(
       ['id', 'Version', 'Decide R/month', 'Decide R/trade', 't', 'R/month all', 'Exam R/month', 'Untouched', 'Shadow', 'Draws (decide R/month)', 'Worst month', 'Deepest drop', 'Avg size', '₹/month', 'Rule'],
       x.table.map((y) => [y.id, y.name, `${f(y.dev.rMonth)} (${y.dev.n})`, r(y.dev.netR), f(y.dev.t, 1), f(y.all.rMonth), y.exam.n ? `${f(y.exam.rMonth)} (${y.exam.n})` : '–',
