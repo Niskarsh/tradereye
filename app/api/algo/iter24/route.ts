@@ -11,6 +11,7 @@ import { I21_STATUS_KEY } from '@/lib/ml/iter21Meta';
 import { I22_STATUS_KEY } from '@/lib/ml/iter22Meta';
 import { I23_STATUS_KEY } from '@/lib/ml/iter23Meta';
 import { I24_STATUS_KEY } from '@/lib/ml/iter24Meta';
+import { I25_STATUS_KEY } from '@/lib/ml/iter25Meta';
 import { I18_STATUS_KEY } from '@/lib/ml/iter18Meta';
 import { I17_STATUS_KEY } from '@/lib/ml/iter17Meta';
 import { inLiveWindow } from '@/lib/ml/wide';
@@ -57,6 +58,7 @@ export async function POST(req: Request) {
     if (usesDhan(other20)) return NextResponse.json({ error: 'OTHER_RUNNING', message: 'Iteration 20\'s run is still downloading from Dhan and shares its request limit: start this once its dataset is done.' }, { status: 409 });
     if (usesDhan(other22)) return NextResponse.json({ error: 'OTHER_RUNNING', message: 'Iteration 22\'s run is still downloading from Dhan and shares its request limit: start this once its dataset is done (its models can still be training).' }, { status: 409 });
     if (usesDhan(other23)) return NextResponse.json({ error: 'OTHER_RUNNING', message: 'Iteration 23\'s run is still downloading from Dhan and shares its request limit: start this once its dataset is done (its models can still be training).' }, { status: 409 });
+    if (usesDhan(await getJson<RunStatus>(store, I25_STATUS_KEY))) return NextResponse.json({ error: 'OTHER_RUNNING', message: 'Iteration 25\'s run is still downloading from Dhan and shares its request limit: start this once its dataset is done.' }, { status: 409 });
     if (isActive(bt)) return NextResponse.json({ error: 'BACKTEST_RUNNING', message: 'The backtest is running and shares Dhan\'s request limit: start this once it is done.' }, { status: 409 });
     const runId = `${istDateTime(Date.now()).replace(/[: ]/g, '-').slice(0, 16)}-${Math.random().toString(36).slice(2, 6)}`;
     await putJson(store, pendingKey(runId), { token: g.token, at: Date.now() });

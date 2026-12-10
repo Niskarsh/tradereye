@@ -36,6 +36,9 @@ export interface MoveOpts {
   adds: number;           // 0, 1 or 2
   pieces0: number;        // pieces bought at the entry (1, or 3 for "full size at once")
   trail: 'unit' | 'candle';
+  /** (iteration 25) each add's size as a share of the first piece (default 1 each); the trail's distance in U (default 1) */
+  addSizes?: number[];
+  trailU?: number;
 }
 
 /**
@@ -47,6 +50,8 @@ export function simMove(day: Slots, k: number, side: 1 | -1, price: number, u: n
   const entry = price + side * TICK * f.slip;
   let stop = entry - side * o.stopU * u;
   const fills: number[] = Array(o.pieces0).fill(entry);
+  const qtys: number[] = Array(o.pieces0).fill(qty);
+  const trailU = o.trailU ?? 1;
   let best = entry, added = 0, exitPx = NaN, s = k;
   for (; s < I23_EXIT; s++) {
     const hi = day.h[s], lo = day.l[s];
@@ -56,16 +61,17 @@ export function simMove(day: Slots, k: number, side: 1 | -1, price: number, u: n
     while (added < o.adds) {
       const lvl = entry + side * (added + 1) * u;
       if (side === 1 ? hi >= lvl : lo <= lvl) {
-        fills.push(lvl + side * TICK * f.slip);
+        const qa = Math.floor(qty * (o.addSizes?.[added] ?? 1));
+        if (qa >= 1) { fills.push(lvl + side * TICK * f.slip); qtys.push(qa); }
         added++;
-        const avg = fills.reduce((a, x) => a + x, 0) / fills.length;
+        const avg = fills.reduce((a, x, i) => a + x * qtys[i], 0) / qtys.reduce((a, x) => a + x, 0);
         stop = side === 1 ? Math.max(stop, added === 1 ? entry : avg) : Math.min(stop, added === 1 ? entry : avg);
       } else break;
     }
     best = side === 1 ? Math.max(best, hi) : Math.min(best, lo);
     if ((best - entry) * side >= u) {
       let trail: number;
-      if (o.trail === 'unit') trail = best - side * u;
+      if (o.trail === 'unit') trail = best - side * trailU * u;
       else {
         // under the last completed 10-min candle (the one that ended at or before this minute's end)
         const b = s + 1 - ((s + 1) % 10) - 10;
@@ -79,7 +85,7 @@ export function simMove(day: Slots, k: number, side: 1 | -1, price: number, u: n
   }
   if (!Number.isFinite(exitPx)) exitPx = day.o[Math.min(s, I23_EXIT)] - side * TICK * f.outSlip;
   let inr = 0;
-  for (const px of fills) inr += side * (exitPx - px) * qty - roundTripCharges(qty, px, exitPx, side);
+  fills.forEach((px, i) => { inr += side * (exitPx - px) * qtys[i] - roundTripCharges(qtys[i], px, exitPx, side); });
   return { inr: Math.round(inr * 100) / 100, mfeU: Math.round(((best - entry) * side / u) * 100) / 100 };
 }
 
