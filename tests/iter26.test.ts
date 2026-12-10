@@ -5,6 +5,11 @@ import { I26_ITERATION } from '../lib/ml/iter26Meta';
 import { buildIter26, type Iter26 } from '../lib/ml/iter26';
 import type { I22P } from '../lib/ml/iter22';
 import { mlToMarkdown, type ExportMl } from '../lib/ml/exportMd';
+import type { Candles } from '../lib/dhan';
+import { toSessions, type Bar } from '../lib/live/enrich';
+import { gridDay, ML_COLS } from '../lib/ml/grid';
+import { dailyBefore } from '../lib/algoLive/features';
+import { I26_TARGETS, I26_TARGET_COLS } from '../lib/ml/iter26Meta';
 
 test('iter26: Run button, workflow, route, Python and the data scripts agree', () => {
   const card = readFileSync('components/algo/RunIterationCard.tsx', 'utf8');
@@ -19,7 +24,9 @@ test('iter26: Run button, workflow, route, Python and the data scripts agree', (
   assert.ok(route.includes("'algo-lab-26.yml'") && route.includes('usesDhan(other24)') && route.includes('I25_STATUS_KEY') && !route.includes('isActive(other'));
   for (const n of [17, 18, 19, 20, 21, 22]) assert.ok(readFileSync(`app/api/algo/iter${n}/route.ts`, 'utf8').includes('isActive(await getJson<RunStatus>(store, I26_STATUS_KEY))'), `iteration ${n} waits for 26`);
   for (const n of [23, 24, 25]) assert.ok(readFileSync(`app/api/algo/iter${n}/route.ts`, 'utf8').includes('usesDhan(await getJson<RunStatus>(store, I26_STATUS_KEY))'), `iteration ${n} knows 26`);
-  assert.ok(readFileSync('scripts/ml-iter18-grid.ts', 'utf8').includes('plain: ITER22 || ITER24 || ITER26'));
+  assert.ok(readFileSync('scripts/ml-iter18-grid.ts', 'utf8').includes('targets26: ITER26'));
+  const py = readFileSync('scripts/ml_iter26.py', 'utf8');
+  for (const c of I26_TARGET_COLS) assert.ok(py.includes(`'${c}'`), c);
   assert.ok(readFileSync('scripts/ml-swing-data.ts', 'utf8').includes("'iter26' ? I26_STATUS_KEY"));
 });
 
@@ -36,4 +43,27 @@ test('iter26: the filed result and its Markdown', () => {
   assert.equal(ml.best, 'C-rankB');
   const md = mlToMarkdown(ml as unknown as ExportMl);
   for (const s of ['# Algo Lab iteration 26', 'beats C.', 'adrPct', 'reference', 'control', '1.02x (max 1.50x', 'streak version that passed: none', '2026-07 2.4R']) assert.ok(md.includes(s), s);
+});
+
+test('iter26: the 2R / 3R columns are F\'s realistic short with only the target moved, and change nothing else', () => {
+  const IST = 19800;
+  const sec = (date: string, hhmm: string) => Date.parse(`${date}T${hhmm}:00Z`) / 1000 - IST;
+  const date = '2025-04-07';
+  const bars = (d: string, base: number, drift: number): Bar[] => Array.from({ length: 375 }, (_, k) => { const c = base - drift * k + Math.sin(k / 11) * 2; return { t: sec(d, '09:15') + k * 60, o: c, h: c + 0.4, l: c - 0.4, c, v: 900 + (k % 5) * 100 }; });
+  const hb = Array.from({ length: 20 }, (_, i) => bars(`2025-03-${String(i + 1).padStart(2, '0')}`, 600, 0)).flat();
+  const history = toSessions({ t: hb.map((b) => b.t), o: hb.map((b) => b.o), h: hb.map((b) => b.h), l: hb.map((b) => b.l), c: hb.map((b) => b.c), v: hb.map((b) => b.v) });
+  const dc: Candles = { t: [], o: [], h: [], l: [], c: [], v: [] };
+  for (let i = 0; i < 700; i++) { dc.t.push(sec('2023-01-02', '09:15') + i * 86400); dc.o.push(600); dc.h.push(606); dc.l.push(594); dc.c.push(600); dc.v.push(2e6); }
+  const inp = { date, history, day: bars(date, 600, 0.05), nifty: bars(date, 22000, 0), daily: dailyBefore(dc, date), wide: true };
+  const plain = gridDay(inp), half = gridDay({ ...inp, extraTargets: [0.5, ...I26_TARGETS] });
+  assert.ok(plain.length > 0 && plain.length === half.length);
+  const nbSx = ML_COLS.indexOf('nbSx') - 2; // rows have no sym / date columns
+  plain.forEach((r, i) => {
+    assert.deepEqual(half[i].slice(0, r.length), r, 'the usual columns are unchanged');
+    assert.equal(half[i].length, r.length + 3);
+    assert.equal(half[i][r.length], r[nbSx], 'a ½-range target is nbSx itself');
+  });
+  // a day that keeps falling: the farther targets make more on the early shorts
+  const early = half.find((r) => r[0] === 20)!;
+  assert.ok(early[plain[0].length + 2] > early[plain[0].length], `${early.slice(-3)}`);
 });

@@ -16,6 +16,7 @@ import { I18_STATUS_KEY } from './iter18Meta';
 import { I21_COLS, iter21Day } from './iter21Sim';
 import { I23_COLS, iter23Day } from './iter23';
 import { I25_COLS, iter25Day } from './iter25';
+import { I26_TARGETS, I26_TARGET_COLS } from './iter26Meta';
 
 /**
  * Algo Lab iteration 18, step 1: the dataset, for one price band. 'narrow': the universe, the period and every row are those of
@@ -61,6 +62,8 @@ export interface I18Deps {
   moves?: boolean;
   /** (iteration 25) the same with iteration 25's columns (lib/ml/iter25.ts: a ½-range unit) */
   moves25?: boolean;
+  /** (iteration 26) like plain, plus F's realistic short with a 2R and a 3R target (lib/ml/grid.ts extraTargets) */
+  targets26?: boolean;
 }
 
 async function pool<T>(items: T[], n: number, fn: (x: T, i: number) => Promise<void>) {
@@ -212,8 +215,9 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
   }
 
   const moveCols = deps.moves25 ? I25_COLS : deps.moves ? I23_COLS : null;
-  const grid = new GridWriter(deps.gridDir, moveCols ? [...moveCols, ...(deps.wide ? ['inNarrow'] : [])] : deps.wide ? ['inNarrow'] : []);
-  const steps = deps.entries || deps.plain || deps.moves || deps.moves25 ? undefined : new StepWriter(deps.gridDir);
+  const rowCols = moveCols ?? (deps.targets26 ? I26_TARGET_COLS : null);
+  const grid = new GridWriter(deps.gridDir, rowCols ? [...rowCols, ...(deps.wide ? ['inNarrow'] : [])] : deps.wide ? ['inNarrow'] : []);
+  const steps = deps.entries || deps.plain || deps.moves || deps.moves25 || deps.targets26 ? undefined : new StepWriter(deps.gridDir);
   const entries = deps.entries ? new EntryWriter(deps.gridDir) : undefined;
   let done = 0, stockDays = 0, skipped = 0;
   await pool(plan, deps.concurrency ?? 4, async (p) => {
@@ -234,6 +238,14 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
       if (deps.moves || deps.moves25) {
         // the move-first columns ride in each row (the writer's per-day extras would land on top of them)
         const rows = deps.moves25 ? iter25Day(inp) : iter23Day(inp);
+        if (!rows.length) continue;
+        grid.add(p.symbol, date, deps.wide ? rows.map((r) => [...r, narrow ? 1 : 0]) : rows);
+        stockDays++;
+        continue;
+      }
+      if (deps.targets26) {
+        // the 2R / 3R columns ride in each row (the writer's per-day extras would land on top of them)
+        const rows = gridDay({ ...inp, extraTargets: I26_TARGETS });
         if (!rows.length) continue;
         grid.add(p.symbol, date, deps.wide ? rows.map((r) => [...r, narrow ? 1 : 0]) : rows);
         stockDays++;
@@ -271,7 +283,7 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
   entries?.close();
   const looks = steps?.rows ?? entries?.rows ?? 0;
   log(`${band} dataset: ${grid.rows} rows, ${looks} ${entries ? 'entry records' : 'looks'}, ${stockDays} stock-days (skipped ${skipped})`);
-  const phase = deps.plain || deps.moves || deps.moves25
+  const phase = deps.plain || deps.moves || deps.moves25 || deps.targets26
     ? `${band} dataset done; training the models on ${grid.rows.toLocaleString('en-IN')} moments (5 draws, a few hours)`
     : entries
     ? `${band} dataset done; training the models on ${grid.rows.toLocaleString('en-IN')} moments (5 draws, a few hours), then the entries are compared`

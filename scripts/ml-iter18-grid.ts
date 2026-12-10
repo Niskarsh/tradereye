@@ -36,7 +36,7 @@ const ITER23 = process.env.STATUS === 'iter23';
 const ITER24 = process.env.STATUS === 'iter24';
 /** iter25: iteration 25's move columns (lib/ml/iter25.ts), token handed over by the daily data job */
 const ITER25 = process.env.STATUS === 'iter25';
-/** iter26: the same dataset as iter24 (token handed over by the daily data job, HANDOFF_BANDS=wide) */
+/** iter26: iter24's dataset plus F's short with a 2R and a 3R target (token handed over by the daily data job, HANDOFF_BANDS=wide) */
 const ITER26 = process.env.STATUS === 'iter26';
 const STATUS_KEY = process.env.STATUS === 'iter19' ? I19_STATUS_KEY : process.env.STATUS === 'iter20' ? I20_STATUS_KEY : ITER21 ? I21_STATUS_KEY : ITER22 ? I22_STATUS_KEY : ITER23 ? I23_STATUS_KEY : ITER24 ? I24_STATUS_KEY : ITER25 ? I25_STATUS_KEY : ITER26 ? I26_STATUS_KEY : I18_STATUS_KEY;
 
@@ -81,7 +81,7 @@ async function main() {
   const startedAt = prev?.runId === runId ? prev.startedAt : Date.now();
   const r = await runIter18Grid(runId, startedAt, {
     store, dhan: new DhanClient({ token }), fetchText, gridDir: process.env.ML_DIR ?? 'ml-data', minGapMs: 500, wide: band === 'wide', statusKey: STATUS_KEY,
-    override: process.env.OVERRIDE === 'true', log: (m) => console.log(m), entries: ITER21, plain: ITER22 || ITER24 || ITER26, moves: ITER23, moves25: ITER25,
+    override: process.env.OVERRIDE === 'true', log: (m) => console.log(m), entries: ITER21, plain: ITER22 || ITER24, targets26: ITER26, moves: ITER23, moves25: ITER25,
   });
   console.log(`done (${band}): ${r.rows} rows, ${r.stocks} stocks, ${r.stockDays} stock-days, ${r.looks} looks`);
 }

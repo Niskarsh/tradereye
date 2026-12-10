@@ -21,7 +21,7 @@ export interface Iter26 {
 
 const CHANGES = [
   'Built on iteration 24: W (iteration 10\'s setup on ₹250–1000, ₹300 risk, 2 a day) on the day\'s best 50 is the control C: about the same edge as the full list, a much smaller pool to score at each close.',
-  'R50: the same list with its label clip widened from ±1.5R to ±3R, so stocks whose shorts run far count fully. SC / SR: the first trade of the day any of the 50, the second only a top-20 stock.',
+  'R50: the same list with its label clip widened from ±1.5R to ±3R, so stocks whose shorts run far count fully. SC / SR: the first trade of the day any of the 50, the second only a top-20 stock. TP2 / TP3: C\'s same model with the target at 2R / 3R (1 / 1.5 usual daily ranges); the stop stays 1R.',
   'Sizing on the best of those: A never above ₹300 (rank 1–30 1×, 31–50 0.75×), B up to ₹450 (rank 1–10 1.5×, 11–30 1×, 31–50 0.75×); by morning rank, by signal strength (thirds of how far it cleared its bar, cut on earlier months only) or both.',
   'Losing streaks on the best sizing: half size while the last 20 / 10 / 5 trades (from earlier days) are net negative. Rule fixed before the run, each against C.',
 ];

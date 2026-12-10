@@ -7,6 +7,8 @@ on top of it, each against C with a rule fixed before the run:
   1. what the list learns: R50 = the same list, its model learning W's short result with the clip widened from ±1.5R to ±3R
      (the clip W's own models use), so stocks whose shorts run far count fully instead of being capped;
   2. a harder bar for the second slot: S = the first trade may be any of the 50, the second only a top-20 stock (on C and R50);
+     and the target: TP2 / TP3 = C's very same signals and bar recipe with the target at 2R / 3R (1 / 1.5 usual daily
+     ranges) instead of 1R; the stop stays ½ the range (1R), realistic fills as nbSx (dataset columns nbSx2 / nbSx3);
   3. sizing, on the best of 1-2 (picked on the decide months by the rule): two sets of steps, A never above ₹300
      (rank 1-30 1x, 31-50 0.75x) and B (rank 1-10 1.5x, 11-30 1x, 31-50 0.75x), each sized by the morning rank, by how far
      the signal cleared its bar (thirds, cut on earlier months only) or by both (the average): 6 versions;
@@ -50,6 +52,7 @@ CHANGES = [
     'Built on iteration 24: W (iteration 10\'s setup on ₹250–1000, ₹300 risk, 2 a day) on the day\'s best 50, ranked before the open, is the control C: about the same edge as the full list, a much smaller pool to score at each close.',
     'What the list learns: R50 is the same list with its label clip widened from ±1.5R to ±3R (as W\'s own models), so stocks whose shorts run far count fully.',
     'A harder bar for the second slot: the first trade of the day may be any of the 50, the second only a top-20 stock (on C and on R50).',
+    'The target: TP2 / TP3 are C\'s same signals with the target at 2R / 3R (1 / 1.5 usual daily ranges) instead of 1R; the stop stays 1R.',
     'Sizing on the best of those (picked on the decide months by the rule): A never above ₹300 (rank 1–30 1×, 31–50 0.75×) and B (rank 1–10 1.5×, 11–30 1×, 31–50 0.75×), each by the morning rank, by how far the signal cleared its bar (thirds, cut on earlier months only) or both (the average).',
     'Losing streaks, on the best sizing: half size while the last 20 / 10 / 5 trades (from earlier days) are net negative, back to normal once they are not.',
     'Rule fixed before the run, each against C (R of ₹300): decide months more R a month, t at least C\'s, 150+ trades; exam months (15+ trades) at least C\'s R a month; untouched months (15+ trades) profitable; above C\'s decide R a month in 4 of 5 training draws; sizing and streak versions also no deeper drop than C. Of those that pass, the most R a month wins; if none, C stays.',
@@ -120,8 +123,9 @@ def list_ranks(d, df, head, seed):
 
 # ---- the versions that change which trades are taken -------------------------------------------------------------------
 
-BASES = ['C', 'R50', 'SC', 'SR']
-LIST_COL = {'C': 'listRank', 'SC': 'listRank', 'R50': 'listRankR', 'SR': 'listRankR'}
+BASES = ['C', 'R50', 'SC', 'SR', 'TP2', 'TP3']
+LIST_COL = {'C': 'listRank', 'SC': 'listRank', 'R50': 'listRankR', 'SR': 'listRankR', 'TP2': 'listRank', 'TP3': 'listRank'}
+TARGETS = {'TP2': ('nbSx2', 2), 'TP3': ('nbSx3', 3)}  # dataset column (lib/ml/iter26Meta.ts I26_TARGET_COLS), target in R
 
 
 def strategies():
@@ -132,7 +136,9 @@ def strategies():
         {**base, 'id': 'R50', 'listTop': LIST_SIZE, 'listCol': 'listRankR', 'name': 'R50: the list learns R with a ±3R clip', 'desc': 'C with the list\'s label clip widened from ±1.5R to ±3R.'},
         {**base, 'id': 'SC', 'listTop': LIST_SIZE, 'listCol': 'listRank', 'slot2Top': SLOT2_TOP, 'name': 'SC: C, second trade only a top-20 stock', 'desc': 'C; the first trade any of the 50, the second only a top-20 stock.'},
         {**base, 'id': 'SR', 'listTop': LIST_SIZE, 'listCol': 'listRankR', 'slot2Top': SLOT2_TOP, 'name': 'SR: R50, second trade only a top-20 stock', 'desc': 'R50; the first trade any of the 50, the second only a top-20 stock.'},
-    ]
+    ] + [{**base, 'id': tid, 'listTop': LIST_SIZE, 'listCol': 'listRank', 'S': col,  # only the traded result moves (gross / bigger-size columns stay 1R's, unused here)
+          'name': f'{tid}: C with a {r}R target', 'desc': f'C\'s same signals; target {r}R ({r / 2:g}× the usual daily range), stop still 1R.'}
+         for tid, (col, r) in TARGETS.items()]
 
 
 def allowed(part, pl, ps, st):
@@ -386,7 +392,7 @@ def merge(d):
         return max(ok, key=lambda v: by[v['id']]['dev']['rMonth'])['id'] if ok else None
 
     # 1-2: the versions that change which trades are taken (C first: the others are judged against it)
-    for sid in ['C', 'W', 'R50', 'SC', 'SR']:
+    for sid in ['C', 'W', 'R50', 'SC', 'SR', 'TP2', 'TP3']:
         s = strat('main', sid)
         if s is None:
             continue
@@ -394,7 +400,7 @@ def merge(d):
         u = unt(sid)
         draws = {sh: dev_rm(frame(x), x['months']) for sh in got if (x := strat(sh, sid)) is not None}
         add(row_of(sid, s['name'], s.get('desc'), df, s['months'], frame(u, u.get('thr')) if u else None, u['months'] if u else [], draws), rule=sid != 'W')
-    base = passed(['R50', 'SC', 'SR']) or 'C'
+    base = passed(['R50', 'SC', 'SR', 'TP2', 'TP3']) or 'C'
     stage['base'] = base
 
     # 3: sizing on the base (the same trades, other sizes), in every draw

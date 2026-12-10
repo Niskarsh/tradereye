@@ -1,6 +1,6 @@
 # Algo Lab iteration 26: refining W on the daily list. Control C = iteration 24's L50 (W on the day's best 50, ₹300 risk,
 # 2 a day). Tested against it (scripts/ml_iter26.py): the list learning R with a wider clip, the second trade only a top-20
-# stock, sizing (rank / signal / both, A never above ₹300, B up to ₹450) and half size in losing streaks (last 20 / 10 / 5).
+# stock, the target at 2R / 3R (stop still 1R; the dataset adds those two columns), sizing (rank / signal / both, A never above ₹300, B up to ₹450) and half size in losing streaks (last 20 / 10 / 5).
 # The daily candles come through the S3 copy (scripts/ml-swing-data.ts), the ₹250-1000 dataset after them
 # (scripts/ml-iter18-grid.ts wide, STATUS=iter26), so this run's jobs never share Dhan's request limit.
 # Started only by the Run button on Algo Lab. Research only: its result goes only to the iteration ledger.

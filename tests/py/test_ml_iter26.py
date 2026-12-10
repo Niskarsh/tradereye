@@ -2,6 +2,7 @@
 Iteration 26 (refining W on the daily list):
   * the second-slot rule: the first trade any listed stock, the second only a top-20 one, still first come first served;
   * sizing: rank steps as fixed, signal thirds cut only on earlier months, streak halving only from earlier days' trades;
+  * the target versions trade C's signals on the 2R / 3R columns;
   * end to end on a made-up world: both lists, every version, the rule (nothing can pass with only 2 draws).
 Run: python3 tests/py/test_ml_iter26.py
 """
@@ -65,10 +66,23 @@ def test_sizes():
     assert list(i26.streak_size(df, 3)) == [1, 1, 1, 0.5]  # day 2 has only 2 earlier trades; day 3 sees -1.5 over 3
 
 
+def add_targets(d):
+    """the dataset job's 2R / 3R columns (lib/ml/grid.ts extraTargets): here a made-up version of nbSx"""
+    head = json.load(open(os.path.join(d, 'grid.json')))
+    raw = np.fromfile(os.path.join(d, 'grid.bin'), dtype=np.float32).reshape(-1, head['width'])
+    x = raw[:, head['cols'].index('nbSx')]
+    raw = np.hstack([raw, np.stack([np.where(x > 0, 2 * x, x), np.where(x > 0, 3 * x, x) - 0.05], axis=1)]).astype(np.float32)
+    head['cols'] = head['cols'] + ['nbSx2', 'nbSx3']
+    head['width'] = raw.shape[1]
+    raw.tofile(os.path.join(d, 'grid.bin'))
+    json.dump(head, open(os.path.join(d, 'grid.json'), 'w'))
+
+
 def end_to_end():
     ml.ENSEMBLE = 1
     with tempfile.TemporaryDirectory() as d:
         t24.world(d, True)  # gap-up shorts pay: there are trades to size
+        add_targets(d)
         i26.EXTRA.clear()
         i26.run(d, 'main')
         i26.run(d, 'seed2')
@@ -76,11 +90,12 @@ def end_to_end():
         r = json.load(open(os.path.join(d, 'i26.json')))
         by = {x['id']: x for x in r['table']}
         print({k: (v['dev']['n'], v['all']['n'], v['dev']['rMonth'], v.get('size', {}).get('mean')) for k, v in by.items()}, '|', r['verdict']['message'][:120])
-        for k in ['C', 'W', 'R50', 'SC', 'SR', 'T20', 'T10', 'T5']:
+        for k in ['C', 'W', 'R50', 'SC', 'SR', 'TP2', 'TP3', 'T20', 'T10', 'T5']:
             assert k in by, k
         b = r['stages']['base']
         assert sum(1 for k in by if k.startswith(f'{b}-')) == 6
         assert by['C']['dev']['n'] > 0 and by['R50']['dev']['n'] > 0
+        assert by['TP2']['dev']['n'] > 0 and by['TP2']['dev']['rMonth'] != by['C']['dev']['rMonth']  # traded on nbSx2
         assert r['verdict']['outcome'] == 'not-better', r['verdict']  # 4 of 2 draws can never pass
         assert all(set(v['draws']) == {'main', 'seed2'} for v in r['table'])
         # A never above ₹300

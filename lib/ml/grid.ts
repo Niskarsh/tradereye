@@ -209,6 +209,11 @@ export interface GridInput {
    * numbers either way (tests/ml.test.ts "facts-only"): every running value is still updated minute by minute.
    */
   onlySlot?: number;
+  /**
+   * (iteration 26) extra columns at the end of each row: F's realistic-fill short (as nbSx) with the target at each of these
+   * multiples of the usual daily range instead of ½ (the stop stays ½, so 1 = a 2R target, 1.5 = 3R). None by default.
+   */
+  extraTargets?: number[];
 }
 
 /** what gridDay works out from the stock's past sessions alone (nothing of today) */
@@ -388,12 +393,12 @@ export function gridDay(inp: GridInput): number[][] {
         ride(day, k, -1, price, stop, tgt, LATE_END, risk, { slip, notional: BIG_NOTIONAL }).net];
     };
     // (iteration 11) F's short, filled as a stock of this liquidity really fills
-    const realShort = () => ride(day, k, -1, price, onTick(price + WIDE_STOP_ADR * adr, 1), onTick(price - NEAR_TARGET_ADR * adr, -1), LATE_END, risk,
+    const realShort = (targetAdr = NEAR_TARGET_ADR) => ride(day, k, -1, price, onTick(price + WIDE_STOP_ADR * adr, 1), onTick(price - targetAdr * adr, -1), LATE_END, risk,
       { slip: Math.max(slip, bandTicks), through: bandTicks, stopPct: band.stopPct, fast: FAST_STOP_FRAC, outSlip: bandTicks }).net;
     const [wLl, cLl] = cheap(1, false), [wSl, cSl] = cheap(-1, false), [wLb, cLb] = cheap(1, true), [wSb, cSb] = cheap(-1, true);
     out.push([k, ...ML_KEYS.map((f) => (Number.isFinite(x[f]) ? x[f] : NaN)), lg.net, sh.net, lg.r, sh.r,
       wl.net, ws.net, wl.r, ws.r, cl.net, cs.net, cl.r, cs.r, pct(day.c[LATE_END - 1], price),
-      wLl, wSl, wLb, wSb, cLl, cSl, cLb, cSb, ...shortTo(NEAR_TARGET_ADR), ...shortTo(FAR_TARGET_ADR), avgVol, realShort()]);
+      wLl, wSl, wLb, wSb, cLl, cSl, cLb, cSb, ...shortTo(NEAR_TARGET_ADR), ...shortTo(FAR_TARGET_ADR), avgVol, realShort(), ...(inp.extraTargets ?? []).map((t) => realShort(t))]);
   }
   return out;
 }
