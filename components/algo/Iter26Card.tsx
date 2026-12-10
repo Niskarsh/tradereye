@@ -18,7 +18,7 @@ export function Iter26Card({ it }: { it: Iter26 }) {
     return v?.pass ? 'Pass' : `${v?.checks.filter((c) => !c.ok).length ?? 0} ✗`;
   };
   return (
-    <Card title="Iteration 26: refining W on the daily list" sub={`Control C: W on the day's best 50 (iteration 24), flat ₹300. Sizing was tested on ${it.stages.base}, the streak cuts on ${it.stages.sizing}. R is in ₹300 units (a 1.5× trade that hits its stop is −1.5R).`}>
+    <Card title={it.check ? 'Iteration 26: the 15:09 exit re-check' : 'Iteration 26: refining W on the daily list'} sub={it.check ? `15:09 re-check: iteration 26's C and TP2 trades ridden again with the last exit at 15:09. The 15:15 ride redone matched the run on ${(it.check.matched * 100).toFixed(1)}% of ${it.check.trades} trades.` : `Control C: W on the day's best 50 (iteration 24), flat ₹300. Sizing was tested on ${it.stages.base}, the streak cuts on ${it.stages.sizing}. R is in ₹300 units (a 1.5× trade that hits its stop is −1.5R).`}>
       <p className={`text-sm font-bold ${it.verdict.outcome === 'better' ? 'text-data-green' : 'text-data-red-text'}`}>{it.verdict.message}</p>
       <div className="mt-2 overflow-x-auto">
         <table className="w-full min-w-[980px] text-xs"><thead><tr className={HEAD}>

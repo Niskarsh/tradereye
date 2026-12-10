@@ -135,3 +135,10 @@ SC, SR, TP2 and TP3 (W on the full list as a reference): SC / SR patch `pick_dir
 Each trade is saved with its ranks and its month's bar. `... merge` sizes the base's trades in every draw (rank / signal / both,
 sets A and B; signal thirds cut on earlier months, the untouched months on the decide months), then the streak cuts on the best
 sizing, and applies the rule against C.
+
+Iteration 26's 15:09 re-check (`.github/workflows/algo-lab-26-exit.yml`, the small button under iteration 26's Run card):
+the backtest's last exit is the 15:14 candle's close, but Dhan squares off at 15:10. It takes the trades C and TP2 took in
+iteration 26's last finished run (its `i26-<draw>.json` files, kept 2 days), rides each again from S3 with `gridDay`
+`extraShorts` (1R / 2R target, last exit 15:15 and 15:09; `lib/ml/iter26Exit.ts`), checks that the 15:15 redo matches the
+run, and applies iteration 26's rule to TP2-1509 vs C-1509 (`scripts/ml_iter26_exit.py`). No Dhan token, no models; filed as
+an iteration 26 result.

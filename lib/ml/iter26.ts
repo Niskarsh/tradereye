@@ -17,6 +17,8 @@ export interface Iter26 {
   stages: { base: string; sizing: string; streak: string | null };
   weights?: I24Weight[] | null; stocksPerDay?: number; control: string; reference?: string; draws: string[]; rule?: Record<string, number>;
   period?: { from: string; to: string }; stocks?: number;
+  /** the 15:09 re-check (scripts/ml_iter26_exit.py): its own description, and how many trades the 15:15 ride redone matched */
+  changes?: string[]; check?: { matched: number; trades: number };
 }
 
 const CHANGES = [
@@ -32,5 +34,5 @@ export function buildIter26(p: { runId: string; createdAt: number; code: string 
     overall: { n: r.all.n, netR: r.all.netR, t: r.all.t, monthsGreen: r.all.monthsGreen, monthsTraded: r.all.months },
     dev: { n: r.dev.n, netR: r.dev.netR, t: r.dev.t }, exam: { n: r.exam.n, netR: r.exam.netR, t: r.exam.t },
   }));
-  return { v: 3, iteration: p.iteration, runId: p.runId, createdAt: p.createdAt, code: p.code, changes: CHANGES, best: p.res.verdict.pick ?? 'C', strategies, period: p.res.period, stocks: p.res.stocks, iter26: p.res };
+  return { v: 3, iteration: p.iteration, runId: p.runId, createdAt: p.createdAt, code: p.code, changes: p.res.changes ?? CHANGES, best: p.res.verdict.pick ?? p.res.control, strategies, period: p.res.period, stocks: p.res.stocks, iter26: p.res };
 }

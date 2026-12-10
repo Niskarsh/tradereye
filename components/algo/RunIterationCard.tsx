@@ -79,10 +79,10 @@ export function RunIterationCard({ onDone }: { onDone: () => void }) {
   }, [runningKey, loadOne, onDone]);
   const running = RUNNABLE.filter((r) => infos[r.iteration]?.active);
 
-  const start = async () => {
+  const start = async (recheck = false) => {
     setStarting(true); setErr('');
     try {
-      const r = await fetch(cur.route, { method: 'POST', headers: { 'x-dhan-token': token, 'content-type': 'application/json' }, body: JSON.stringify({ override }) });
+      const r = await fetch(cur.route, { method: 'POST', headers: { 'x-dhan-token': token, 'content-type': 'application/json' }, body: JSON.stringify(recheck ? { recheck } : { override }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.message ?? `HTTP ${r.status}`);
       setInfos((m) => ({ ...m, [cur.iteration]: { status: j.status, active: true } }));
@@ -98,7 +98,7 @@ export function RunIterationCard({ onDone }: { onDone: () => void }) {
 
   return (
     <Card title={`Run iteration ${cur.iteration}${latest ? '' : ' (older iteration)'}`} sub={`${cur.question} Research only: Algo Live keeps its model, its list and its orders.`}
-      right={<button onClick={start} disabled={!token || starting || active || !!downloading} className="flex h-10 items-center gap-2 rounded-xl border border-brand-accent px-4 text-xs font-black text-brand-accent disabled:opacity-40">
+      right={<button onClick={() => start()} disabled={!token || starting || active || !!downloading} className="flex h-10 items-center gap-2 rounded-xl border border-brand-accent px-4 text-xs font-black text-brand-accent disabled:opacity-40">
         {(starting || active) && <Loader2 className="h-4 w-4 animate-spin" />}{active ? 'Running' : 'Run'}
       </button>}>
       {!latest && <p className="text-xs font-bold text-brand-accent">You picked an older iteration. The newest is {RUNNABLE[0].iteration}.</p>}
@@ -125,6 +125,12 @@ export function RunIterationCard({ onDone }: { onDone: () => void }) {
           <input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} className="mt-0.5 accent-brand-accent" />
           <span>Run during market hours: keeps going 08:40–11:15 at 1 Dhan request a second there (Algo Live keeps the rest), so that stretch is slower. Applies to this run only.</span>
         </label>
+      )}
+      {!active && cur.iteration === 26 && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-2">
+          <button onClick={() => start(true)} disabled={!token || starting} className="rounded-lg border border-line px-3 py-1.5 font-bold text-ink disabled:opacity-40">Run the 15:09 exit re-check</button>
+          <span>Iteration 26&apos;s last finished run, its C and TP2 trades ridden again out by 15:09. S3 only (no Dhan), a few minutes; the run&apos;s files are kept 2 days.</span>
+        </div>
       )}
       {err && <p className="mt-1 text-xs text-data-red-text">{err}</p>}
       <details className="mt-3 text-xs text-ink-3" open={!latest}>

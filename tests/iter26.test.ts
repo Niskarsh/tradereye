@@ -7,7 +7,8 @@ import type { I22P } from '../lib/ml/iter22';
 import { mlToMarkdown, type ExportMl } from '../lib/ml/exportMd';
 import type { Candles } from '../lib/dhan';
 import { toSessions, type Bar } from '../lib/live/enrich';
-import { gridDay, ML_COLS } from '../lib/ml/grid';
+import { gridDay, LATE_END, ML_COLS } from '../lib/ml/grid';
+import { EXIT_BY, EXIT_SHORTS, slotOf } from '../lib/ml/iter26Exit';
 import { dailyBefore } from '../lib/algoLive/features';
 import { I26_TARGETS, I26_TARGET_COLS } from '../lib/ml/iter26Meta';
 
@@ -63,6 +64,18 @@ test('iter26: the 2R / 3R columns are F\'s realistic short with only the target 
     assert.equal(half[i].length, r.length + 3);
     assert.equal(half[i][r.length], r[nbSx], 'a ½-range target is nbSx itself');
   });
+  // the 15:09 re-check's columns: at the usual end they are the run's own columns; out by 15:09 they differ only by the exit
+  const ex = gridDay({ ...inp, extraTargets: [...I26_TARGETS], extraShorts: EXIT_SHORTS.map(({ target, end }) => ({ target, end })) });
+  ex.forEach((r, i) => {
+    const n = plain[i].length, tail = r.slice(n + I26_TARGETS.length);
+    assert.equal(tail[0], plain[i][nbSx], '1R at 15:15 = nbSx');
+    assert.equal(tail[1], r[n], '2R at 15:15 = nbSx2');
+  });
+  // a sideways day (no stop or target hit): the trade is still open at the end, so 15:09 and 15:15 exit at different closes
+  const flat = gridDay({ ...inp, day: bars(date, 600, 0), extraShorts: EXIT_SHORTS.map(({ target, end }) => ({ target, end })) });
+  assert.ok(flat.some((r) => r.at(-2) !== r.at(-4)), 'a trade still open exits at 15:09, not 15:15');
+  assert.equal(EXIT_BY, LATE_END - 6);
+  assert.equal(slotOf('09:35'), 20);
   // a day that keeps falling: the farther targets make more on the early shorts
   const early = half.find((r) => r[0] === 20)!;
   assert.ok(early[plain[0].length + 2] > early[plain[0].length], `${early.slice(-3)}`);
@@ -73,4 +86,16 @@ test('data steps: the progress line says where the candles came from', async () 
   assert.equal(dailyPhase(2400, 50), 'Daily candles of every NSE stock since 2015: 2,400 from S3, 50 topped up from Dhan');
   const job = readFileSync('lib/ml/iter18Job.ts', 'utf8');
   assert.ok(job.includes('if (saved?.complete) { monthsS3++; return saved.c; }') && job.includes('from S3, ${monthsDhan'));
+});
+
+test('iter26 15:09 re-check: the route, the workflow and the Run card agree', () => {
+  const route = readFileSync('app/api/algo/iter26/route.ts', 'utf8');
+  assert.ok(route.includes("const RECHECK = 'algo-lab-26-exit.yml'") && route.includes('if (body.recheck === true) return recheck();'));
+  const wf = readFileSync('.github/workflows/algo-lab-26-exit.yml', 'utf8');
+  for (const s of ['--workflow algo-lab-26.yml --status success', "-p 'i26-main' -p 'i26-seed*'", 'scripts/ml_iter26_exit.py ml-data trades', 'scripts/ml-iter26-exit.ts', 'scripts/ml_iter26_exit.py ml-data merge', 'scripts/ml-iter26-upload.ts', 'actions: read'])
+    assert.ok(wf.includes(s), s);
+  assert.ok(!wf.includes('DHAN'), 'no Dhan token');
+  const card = readFileSync('components/algo/RunIterationCard.tsx', 'utf8');
+  assert.ok(card.includes('onClick={() => start(true)}') && card.includes('onClick={() => start()}'));
+  assert.ok(readFileSync('lib/ml/iter26Exit.ts', 'utf8').includes('dataset done'), 'other runs may start alongside it');
 });
