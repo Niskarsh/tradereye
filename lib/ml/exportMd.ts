@@ -4,6 +4,7 @@ import type { Iter21 } from './iter21';
 import type { Iter22 } from './iter22';
 import type { I23Block, I23Weight, Iter23 } from './iter23Result';
 import type { Iter24 } from './iter24';
+import type { Iter25 } from './iter25Result';
 /**
  * One Algo Lab iteration as a Markdown file, for pasting into a chat with Claude: everything the Algo Lab page shows for
  * every version (not only the one open on screen). Built from the same JSON the page loads, so nothing new is fetched.
@@ -81,7 +82,7 @@ export interface ExportIter19 {
   intradayMissing?: string;
 }
 export interface ExportMl {
-  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; iter21?: Iter21; iter22?: Iter22; iter23?: Iter23; iter24?: Iter24; runId: string; code?: string | null; createdAt: number; changes?: string[];
+  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; iter21?: Iter21; iter22?: Iter22; iter23?: Iter23; iter24?: Iter24; iter25?: Iter25; runId: string; code?: string | null; createdAt: number; changes?: string[];
   period?: { from: string; to: string }; examFrom?: string; rows?: number; stocks?: number; days?: number; narrowStocks?: number;
   setup?: { maxPerDay?: number; maxPerSide?: number; riskInr?: number; trainMonths?: number; valMonths?: number };
   best?: string; locked?: string; strategies: Strat[];
@@ -362,7 +363,39 @@ function iter24Md(raw: ExportMl, x: Iter24): string {
   ].filter(Boolean).join('\n\n') + '\n';
 }
 
+/** iteration 25: multi-day B managed seven ways; the last intraday pyramid try */
+function iter25Md(raw: ExportMl, it: Iter25): string {
+  const when = new Date(raw.createdAt).toISOString().slice(0, 16).replace('T', ' ');
+  const m = (b?: { perTrade: number; t: number; n: number; perMonth: number } | null) => (b && b.n ? `${inr(b.perTrade)}/trade (t ${f(b.t, 1)}, ${b.n}) · ${inr(b.perMonth)}/month` : '–');
+  const parts = [`# Algo Lab iteration ${raw.iteration} — run ${raw.runId}`, `- Run: ${when} UTC · code ${raw.code ?? '–'}`, '## What changed\n' + (raw.changes ?? []).map((c) => `- ${c}`).join('\n')];
+  const d = it.daily;
+  if (!d) parts.push(`## Multi-day\n${it.dailyMissing ?? 'missing'}`);
+  else {
+    parts.push(`## Multi-day verdict (rule fixed before the run)\n**${d.verdict.outcome}**: ${d.verdict.message}`);
+    parts.push(`- Data: ${d.period?.from ?? '–'} to ${d.period?.to ?? '–'} · ${d.stocks ?? '–'} stocks · ${d.candidates.toLocaleString('en-IN')} liquid stock-days · periods: ${Object.entries(d.periods).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    parts.push('## Multi-day: every version and way to hold ₹20,000 (same entries)\n' + table(['id', 'Version', 'Way to hold ₹20,000', 'Decide', 'Exam', 'Untouched', 'Shadow', 'All', 'Above random (decide)', 'Draws (decide ₹/trade)', 'Held', 'Rule'],
+      d.table.map((r) => [r.id, d.versions[r.version] ?? r.version, d.modes[r.mode] ?? r.mode, m(r.periods.dev.pyramid), m(r.periods.exam.pyramid), m(r.periods.untouched.pyramid), m(r.periods.shadow.pyramid), m(r.periods.all.pyramid),
+        `${inr(r.periods.dev.vsRandom.perTrade)} (t ${f(r.periods.dev.vsRandom.t, 1)})`, Object.entries(r.draws).map(([k, v]) => `${k} ${inr(v)}`).join(', '), `${f(r.holdDays, 1)}d`,
+        r.version === 'B2-1' || r.version === 'B2-F' ? 'comparison' : r.pass ? 'PASS' : 'fail'])));
+    parts.push('## Multi-day: does adding help? (B against one piece and full size, ₹ a month)\n' + table(['Way to hold', 'Decide: pyramid', 'one piece', 'full size', 'Exam: pyramid', 'one piece', 'full size', 'Untouched: pyramid', 'one piece', 'full size', 'Works'],
+      Object.entries(d.adding).map(([k, a]) => [d.modes[k] ?? k, inr(a.dev.pyramid), inr(a.dev.onePiece), inr(a.dev.fullSize), inr(a.exam.pyramid), inr(a.exam.onePiece), inr(a.exam.fullSize), inr(a.untouched.pyramid), inr(a.untouched.onePiece), inr(a.untouched.fullSize), a.works ? 'yes' : 'no'])));
+    parts.push('## Multi-day: the rule, version by version\n' + d.table.filter((r) => r.version !== 'B2-1' && r.version !== 'B2-F').map((r) => `- **${r.id}** (${r.pass ? 'PASS' : 'fail'}): ${r.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}`).join('\n'));
+    for (const [k, rows] of Object.entries(d.details)) parts.push(`## Multi-day: the latest trades (${k})\n` + table(['Signal day', 'Stock', '₹', 'Days held'], rows));
+  }
+  const x = it.intraday;
+  if (!x) parts.push(`## Intraday\n${it.intradayMissing ?? 'missing'}`);
+  else {
+    parts.push(`## Intraday verdict (rule fixed before the run)\n**${x.verdict.outcome}**: ${x.verdict.message}\n\n- Busy-stock bar (relative volume, top fifth of the first 12 months): ${f(x.gate, 2)} · draws: ${x.draws.join(', ')}`);
+    parts.push('## Intraday: every version\n' + table(['id', 'Version', 'Decide', 'Exam', 'Shadow', 'Untouched', 'Above random (decide)', 'One piece ₹/month (decide)', 'Full size ₹/month (decide)', '1.5-unit trail ₹/month (decide)', 'Draws', 'Rule'],
+      x.table.map((r) => [r.id, r.name, m(r.dev.pyramid), m(r.exam.pyramid), m(r.shadow.pyramid), m(r.untouched), `${inr(r.dev.vsRandom.perTrade)} (t ${f(r.dev.vsRandom.t, 1)})`,
+        inr(r.dev.onePiece?.perMonth), inr(r.dev.fullSize?.perMonth), inr(r.dev.candleTrail?.perMonth), Object.entries(r.draws).map(([k, v]) => `${k} ${inr(v)}`).join(', '), r.pass ? 'PASS' : 'fail'])));
+    parts.push('## Intraday: the rule\n' + x.table.map((r) => `- **${r.id}** (${r.pass ? 'PASS' : 'fail'}): ${r.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}`).join('\n'));
+  }
+  return parts.join('\n\n') + '\n';
+}
+
 export function mlToMarkdown(raw: ExportMl): string {
+  if (raw.iter25) return iter25Md(raw, raw.iter25);
   if (raw.iter24) return iter24Md(raw, raw.iter24);
   if (raw.iter23) return iter23Md(raw, raw.iter23);
   if (raw.iter22) return iter22Md(raw, raw.iter22);

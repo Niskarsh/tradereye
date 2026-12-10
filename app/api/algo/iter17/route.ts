@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { I25_STATUS_KEY } from '@/lib/ml/iter25Meta';
 import { I24_STATUS_KEY } from '@/lib/ml/iter24Meta';
 import { I23_STATUS_KEY } from '@/lib/ml/iter23Meta';
 import { I22_STATUS_KEY } from '@/lib/ml/iter22Meta';
@@ -47,6 +48,7 @@ export async function POST(req: Request) {
     if (isActive(await getJson<RunStatus>(store, I22_STATUS_KEY))) return NextResponse.json({ error: 'OTHER_RUNNING', message: 'Iteration 22\'s run is going and shares Dhan\'s request limit: start this once it is done.' }, { status: 409 });
     if (isActive(await getJson<RunStatus>(store, I23_STATUS_KEY))) return NextResponse.json({ error: 'OTHER_RUNNING', message: 'Iteration 23\'s run is going and shares Dhan\'s request limit: start this once it is done.' }, { status: 409 });
     if (isActive(await getJson<RunStatus>(store, I24_STATUS_KEY))) return NextResponse.json({ error: 'OTHER_RUNNING', message: 'Iteration 24\'s run is going and shares Dhan\'s request limit: start this once it is done.' }, { status: 409 });
+    if (isActive(await getJson<RunStatus>(store, I25_STATUS_KEY))) return NextResponse.json({ error: 'OTHER_RUNNING', message: 'Iteration 25\'s run is going and shares Dhan\'s request limit: start this once it is done.' }, { status: 409 });
     if (isActive(bt)) return NextResponse.json({ error: 'BACKTEST_RUNNING', message: 'The backtest is running and shares Dhan\'s request limit: start this once it is done.' }, { status: 409 });
     const runId = `${istDateTime(Date.now()).replace(/[: ]/g, '-').slice(0, 16)}-${Math.random().toString(36).slice(2, 6)}`;
     await putJson(store, pendingKey(runId), { token: g.token, at: Date.now() });
