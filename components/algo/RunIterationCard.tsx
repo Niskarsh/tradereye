@@ -12,9 +12,11 @@ import { I20_ITERATION, I20_QUESTION } from '@/lib/ml/iter20Meta';
 import { I21_ITERATION, I21_QUESTION } from '@/lib/ml/iter21Meta';
 import { I22_ITERATION, I22_QUESTION } from '@/lib/ml/iter22Meta';
 import { I23_ITERATION, I23_QUESTION } from '@/lib/ml/iter23Meta';
+import { I24_ITERATION, I24_QUESTION } from '@/lib/ml/iter24Meta';
 
 /** Iterations the Run button can start, newest first. A new iteration goes at the top of this list. */
 export const RUNNABLE = [
+  { iteration: I24_ITERATION, route: '/api/algo/iter24', question: I24_QUESTION },
   { iteration: I23_ITERATION, route: '/api/algo/iter23', question: I23_QUESTION },
   { iteration: I22_ITERATION, route: '/api/algo/iter22', question: I22_QUESTION },
   { iteration: I21_ITERATION, route: '/api/algo/iter21', question: I21_QUESTION },
@@ -84,10 +86,11 @@ export function RunIterationCard({ onDone }: { onDone: () => void }) {
   };
   // another run blocks a new one only while it is still downloading from Dhan (they would share its request limit); once
   // its status says the dataset is done the rest runs on GitHub alone, so a different iteration may be picked and started
-  // (only the newest iteration's route allows this; an older one still waits for any other run to finish)
+  // (only iterations whose route allows it, 23 on; an older one still waits for any other run to finish)
   const others = RUNNABLE.filter((r) => r.iteration !== cur.iteration && infos[r.iteration]?.active);
-  const downloading = latest ? others.find((r) => !/dataset done/i.test(infos[r.iteration]?.status?.phase ?? '')) : others[0];
-  const training = latest && !downloading ? others : [];
+  const alongside = cur.iteration >= 23;
+  const downloading = alongside ? others.find((r) => !/dataset done/i.test(infos[r.iteration]?.status?.phase ?? '')) : others[0];
+  const training = alongside && !downloading ? others : [];
 
   return (
     <Card title={`Run iteration ${cur.iteration}${latest ? '' : ' (older iteration)'}`} sub={`${cur.question} Research only: Algo Live keeps its model, its list and its orders.`}
@@ -95,7 +98,7 @@ export function RunIterationCard({ onDone }: { onDone: () => void }) {
         {(starting || active) && <Loader2 className="h-4 w-4 animate-spin" />}{active ? 'Running' : 'Run'}
       </button>}>
       {!latest && <p className="text-xs font-bold text-brand-accent">You picked an older iteration. The newest is {RUNNABLE[0].iteration}.</p>}
-      {!active && downloading && <p className="text-xs text-ink-2">{latest ? `Iteration ${downloading.iteration} is still downloading from Dhan: this one can start once its dataset is done.` : `Iteration ${downloading.iteration} is running: an older iteration waits for it to finish.`}</p>}
+      {!active && downloading && <p className="text-xs text-ink-2">{alongside ? `Iteration ${downloading.iteration} is still downloading from Dhan: this one can start once its dataset is done.` : `Iteration ${downloading.iteration} is running: this older iteration waits for it to finish.`}</p>}
       {!active && training.length > 0 && <p className="text-xs text-ink-3">Iteration {training.map((r) => r.iteration).join(', ')} is training on GitHub (no Dhan use): this one can run alongside it.</p>}
       {running.length > 0 && (
         <div className="space-y-2">

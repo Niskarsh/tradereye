@@ -22,8 +22,7 @@ const F = { slip: 0, through: 1, stopPct: 0, fast: 0, outSlip: 0 };
 
 test('iter23: Run button, workflow, route, Python and the dataset mode agree', () => {
   const card = readFileSync('components/algo/RunIterationCard.tsx', 'utf8');
-  const first = /export const RUNNABLE = \[\s*\{ iteration: (\w+), route: '([^']+)'/.exec(card)!;
-  assert.deepEqual([first[1], first[2]], ['I23_ITERATION', '/api/algo/iter23']);
+  assert.ok(card.includes("{ iteration: I23_ITERATION, route: '/api/algo/iter23', question: I23_QUESTION }"));
   assert.equal(Number(/^ITERATION = (\d+)/m.exec(readFileSync('scripts/ml_iter23.py', 'utf8'))![1]), I23_ITERATION);
   const wf = readFileSync('.github/workflows/algo-lab-23.yml', 'utf8');
   for (const s of ['STATUS: iter23', 'HANDOFF_BANDS: wide', 'BAND: wide', 'scripts/ml_iter23.py ml-data daily', 'scripts/ml_iter23.py ml-data intra', 'scripts/ml_iter23.py ml-data merge',

@@ -20,6 +20,7 @@ import { I20_STATUS_KEY } from '../lib/ml/iter20Meta';
 import { I21_STATUS_KEY } from '../lib/ml/iter21Meta';
 import { I22_STATUS_KEY } from '../lib/ml/iter22Meta';
 import { I23_STATUS_KEY } from '../lib/ml/iter23Meta';
+import { I24_STATUS_KEY } from '../lib/ml/iter24Meta';
 
 /** STATUS=iter19 / iter20 / iter21: the same datasets built for that iteration's intraday part (its progress shows on its card).
  *  iter21 writes entry.bin (the entry moved up) instead of steps.bin, and with BAND=narrow takes the Run button's token itself
@@ -29,7 +30,9 @@ const ITER21 = process.env.STATUS === 'iter21';
 const ITER22 = process.env.STATUS === 'iter22';
 /** iter23: the move-first columns appended (lib/ml/iter23.ts), token handed over by the daily data job (HANDOFF_BANDS=wide) */
 const ITER23 = process.env.STATUS === 'iter23';
-const STATUS_KEY = process.env.STATUS === 'iter19' ? I19_STATUS_KEY : process.env.STATUS === 'iter20' ? I20_STATUS_KEY : ITER21 ? I21_STATUS_KEY : ITER22 ? I22_STATUS_KEY : ITER23 ? I23_STATUS_KEY : I18_STATUS_KEY;
+/** iter24: the dataset only, like iter22 (token handed over by the daily data job, HANDOFF_BANDS=wide) */
+const ITER24 = process.env.STATUS === 'iter24';
+const STATUS_KEY = process.env.STATUS === 'iter19' ? I19_STATUS_KEY : process.env.STATUS === 'iter20' ? I20_STATUS_KEY : ITER21 ? I21_STATUS_KEY : ITER22 ? I22_STATUS_KEY : ITER23 ? I23_STATUS_KEY : ITER24 ? I24_STATUS_KEY : I18_STATUS_KEY;
 
 const store = { get: getChunk, put: putChunk };
 const BANDS = ['narrow', 'wide'] as const;
@@ -72,7 +75,7 @@ async function main() {
   const startedAt = prev?.runId === runId ? prev.startedAt : Date.now();
   const r = await runIter18Grid(runId, startedAt, {
     store, dhan: new DhanClient({ token }), fetchText, gridDir: process.env.ML_DIR ?? 'ml-data', minGapMs: 500, wide: band === 'wide', statusKey: STATUS_KEY,
-    override: process.env.OVERRIDE === 'true', log: (m) => console.log(m), entries: ITER21, plain: ITER22, moves: ITER23,
+    override: process.env.OVERRIDE === 'true', log: (m) => console.log(m), entries: ITER21, plain: ITER22 || ITER24, moves: ITER23,
   });
   console.log(`done (${band}): ${r.rows} rows, ${r.stocks} stocks, ${r.stockDays} stock-days, ${r.looks} looks`);
 }
