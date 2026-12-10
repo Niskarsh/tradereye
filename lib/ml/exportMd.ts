@@ -1,6 +1,7 @@
 import { relabelSized } from './sized';
 import type { Iter20 } from './iter20';
 import type { Iter21 } from './iter21';
+import type { Iter22 } from './iter22';
 /**
  * One Algo Lab iteration as a Markdown file, for pasting into a chat with Claude: everything the Algo Lab page shows for
  * every version (not only the one open on screen). Built from the same JSON the page loads, so nothing new is fetched.
@@ -78,7 +79,7 @@ export interface ExportIter19 {
   intradayMissing?: string;
 }
 export interface ExportMl {
-  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; iter21?: Iter21; runId: string; code?: string | null; createdAt: number; changes?: string[];
+  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; iter21?: Iter21; iter22?: Iter22; runId: string; code?: string | null; createdAt: number; changes?: string[];
   period?: { from: string; to: string }; examFrom?: string; rows?: number; stocks?: number; days?: number; narrowStocks?: number;
   setup?: { maxPerDay?: number; maxPerSide?: number; riskInr?: number; trainMonths?: number; valMonths?: number };
   best?: string; locked?: string; strategies: Strat[];
@@ -272,7 +273,37 @@ function iter21Md(raw: ExportMl, x: Iter21): string {
   ].join('\n\n') + '\n';
 }
 
+/** iteration 22: what held up across iterations 1-21, combined */
+function iter22Md(raw: ExportMl, it: Iter22): string {
+  const when = new Date(raw.createdAt).toISOString().slice(0, 16).replace('T', ' ');
+  const x = it.intraday;
+  const parts = [
+    `# Algo Lab iteration ${raw.iteration} — run ${raw.runId}`,
+    `- Run: ${when} UTC · code ${raw.code ?? '–'}${x?.period ? `\n- Intraday data: ${x.period.from} to ${x.period.to} · ${x.stocks ?? '–'} stocks (₹250–1000) · draws: ${x.draws.join(', ')} · typical stop ${f(x.stopPct, 2)}% of price` : ''}`,
+    '## What changed\n' + (raw.changes ?? []).map((c) => `- ${c}`).join('\n'),
+  ];
+  if (!x) parts.push(`## Intraday\n${it.intradayMissing ?? 'missing'}`);
+  else {
+    parts.push(`## Intraday verdict (rule fixed before the run)\n**${x.verdict.outcome}**: ${x.verdict.message}`);
+    parts.push('## Intraday: every version (after costs at its own size)\n' + table(
+      ['id', 'Version', 'Decide R/trade', 't', 'Decide R/month', 'R/month all', 'Exam R/month', 'Exam R/trade', 'Untouched', 'Shadow', 'Draws (decide R/trade)', 'Worst month', 'Deepest drop', 'R per R of drop', 'Risk a trade', '₹/month', 'Rule'],
+      x.table.map((y) => {
+        const v = x.versions.find((z) => z.id === y.id);
+        return [y.id, y.name, `${r(y.dev.netR)} (${y.dev.n})`, f(y.dev.t, 1), f(y.dev.rMonth), f(y.all.rMonth), y.exam.n ? f(y.exam.rMonth) : '–', y.exam.n ? `${r(y.exam.netR)} (${y.exam.n})` : '–',
+          y.untouched.n ? `${r(y.untouched.netR)} (t ${f(y.untouched.t, 1)}, ${y.untouched.n})` : '–', y.shadow.n ? `${r(y.shadow.netR)} (${y.shadow.n})` : '–',
+          Object.entries(y.draws).map(([k, d]) => `${k} ${r(d.dev)}`).join(', '), `${f(y.all.worstMonth, 1)}R`, `${f(y.all.maxDD, 1)}R`, f(y.all.pain),
+          inr(y.money.riskInr), inr(y.money.perMonth), y.base === x.control ? (y.veto ? '–' : 'control') : y.base === 'placebo' ? 'placebo' : v?.pass ? 'PASS' : 'fail'];
+      })));
+    parts.push('## The rule, version by version\n' + x.versions.map((v) => `- **${v.id}** (${v.pass ? 'PASS' : 'fail'}): ${v.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}`).join('\n'));
+    parts.push('## Intraday R by month\n' + x.table.map((y) => `- ${y.id}: ${Object.entries(y.byMonth).map(([m, v]) => `${m} ${f(v, 1)}R`).join(' · ')}`).join('\n'));
+  }
+  if (it.swing) parts.push(iter19Md(raw, it.swing as unknown as ExportIter19, true).replace('## Swing verdict', '## Swing (results-day volume, risk-sized) verdict'));
+  else parts.push(`## Swing\n${it.swingMissing ?? 'missing'}`);
+  return parts.join('\n\n') + '\n';
+}
+
 export function mlToMarkdown(raw: ExportMl): string {
+  if (raw.iter22) return iter22Md(raw, raw.iter22);
   if (raw.iter21) return iter21Md(raw, raw.iter21);
   if (raw.iter20) return iter20Md(raw, raw.iter20);
   if (raw.iter19) return iter19Md(raw, raw.iter19);

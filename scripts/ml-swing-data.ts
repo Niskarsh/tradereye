@@ -1,8 +1,8 @@
 /**
  * Algo Lab iteration 19, step 1 (.github/workflows/algo-lab-19.yml): daily candles for the swing test (lib/ml/swingJob.ts). The repo is
  * public, so this prints progress only, never the token.
- * Env: RUN_ID, ML_DIR, OVERRIDE, AWS_*, DHAN_CLIENT_ID (optional: the token must belong to this account), STATUS (iter20),
- * HANDOFF_BANDS ('true' = a token copy for both intraday band jobs, 'narrow' = for the ₹250-340 job only)
+ * Env: RUN_ID, ML_DIR, OVERRIDE, AWS_*, DHAN_CLIENT_ID (optional: the token must belong to this account), STATUS (iter20 / iter22),
+ * HANDOFF_BANDS ('true' = a token copy for both intraday band jobs, 'narrow' / 'wide' = for that job only)
  */
 import { DhanClient, DhanError, clientIdFromToken } from '../lib/dhan';
 import { getChunk, putChunk } from '../lib/book/s3';
@@ -10,9 +10,10 @@ import { RUN_ID, getJson, pendingKey, putJson, type RunStatus } from '../lib/set
 import { runIter19Data } from '../lib/ml/swingJob';
 import { I19_STATUS_KEY } from '../lib/ml/iter19Meta';
 import { I20_STATUS_KEY } from '../lib/ml/iter20Meta';
+import { I22_STATUS_KEY } from '../lib/ml/iter22Meta';
 
 /** STATUS=iter20: the same step for iteration 20 (its progress shows on iteration 20's card) */
-const STATUS_KEY = process.env.STATUS === 'iter20' ? I20_STATUS_KEY : I19_STATUS_KEY;
+const STATUS_KEY = process.env.STATUS === 'iter20' ? I20_STATUS_KEY : process.env.STATUS === 'iter22' ? I22_STATUS_KEY : I19_STATUS_KEY;
 
 const store = { get: getChunk, put: putChunk };
 
@@ -33,7 +34,7 @@ async function main() {
   const want = process.env.DHAN_CLIENT_ID?.trim();
   if (want && clientIdFromToken(token) !== want) throw new Error('The Dhan token belongs to a different Dhan account than DHAN_CLIENT_ID.');
   // the intraday part's two dataset jobs (scripts/ml-iter18-grid.ts) each read their own copy, and overwrite it on reading
-  const hand = process.env.HANDOFF_BANDS === 'true' ? ['narrow', 'wide'] : process.env.HANDOFF_BANDS === 'narrow' ? ['narrow'] : [];
+  const hand = process.env.HANDOFF_BANDS === 'true' ? ['narrow', 'wide'] : process.env.HANDOFF_BANDS === 'narrow' ? ['narrow'] : process.env.HANDOFF_BANDS === 'wide' ? ['wide'] : [];
   for (const b of hand) await putJson(store, pendingKey(`${runId}-${b}`), { token, at: Date.now() });
   const prev = await getJson<RunStatus>(store, STATUS_KEY);
   const startedAt = prev?.runId === runId ? prev.startedAt : Date.now();
