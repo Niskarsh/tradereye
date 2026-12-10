@@ -85,6 +85,10 @@ export async function liveMonths(store: Store): Promise<{ month: string; sumR: n
   return (s?.months ?? []).filter((m) => m.n > 0).map((m) => ({ month: m.month, sumR: m.sumR }));
 }
 
+/** the daily step's progress line: where the candles came from (S3 alone, or topped up / fetched from Dhan; Nifty 500 included) */
+export const dailyPhase = (fromS3: number, fromDhan: number) =>
+  `Daily candles of every NSE stock since 2015: ${fromS3.toLocaleString('en-IN')} from S3, ${fromDhan.toLocaleString('en-IN')} topped up from Dhan`;
+
 export async function runIter19Data(runId: string, startedAt: number, deps: I19Deps): Promise<{ stocks: number; days: number; rows: number }> {
   const now = deps.now ?? Date.now, log = deps.log ?? (() => {});
   const gap = deps.minGapMs ?? 250;
@@ -119,10 +123,10 @@ export async function runIter19Data(runId: string, startedAt: number, deps: I19D
   // date must never land in another year: iteration 19's 2015-2018 candles came back dated 2025-2028)
   let piecesSkipped = 0, outside = 0;
   // the S3 copy first (lib/candles/dailyCache.ts): only the days since the last run are asked of Dhan
-  let fromCache = 0;
+  let fromCache = 0, fromDhan = 0;
   const daily = async (securityId: string, segment: string, instrument: string, strict = false) => {
     const r = await cachedDaily(deps.store, securityId, segment, I19_FROM, today, (a, b) => dailyFetch(securityId, segment, instrument, strict, chunks(a, b)));
-    if (!r.fetched) fromCache++;
+    if (!r.fetched) fromCache++; else fromDhan++;
     return r.c;
   };
   const dailyFetch = async (securityId: string, segment: string, instrument: string, strict: boolean, pieces: [string, string][]) => {
@@ -177,7 +181,7 @@ export async function runIter19Data(runId: string, startedAt: number, deps: I19D
       if (e instanceof LiveWindowError || !(e instanceof DhanError) || e.isAuth || e.isNoDataPlan) throw e;
       failed++;
     }
-    await status('Daily candles of every NSE stock since 2015', i + 1, universe.length);
+    await status(dailyPhase(fromCache, fromDhan), i + 1, universe.length);
   });
   log(`daily candles: ${symbols.length} stocks, ${rows} stock-days (${failed} stocks failed)`);
 

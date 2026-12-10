@@ -67,3 +67,10 @@ test('iter26: the 2R / 3R columns are F\'s realistic short with only the target 
   const early = half.find((r) => r[0] === 20)!;
   assert.ok(early[plain[0].length + 2] > early[plain[0].length], `${early.slice(-3)}`);
 });
+
+test('data steps: the progress line says where the candles came from', async () => {
+  const { dailyPhase } = await import('../lib/ml/swingJob');
+  assert.equal(dailyPhase(2400, 50), 'Daily candles of every NSE stock since 2015: 2,400 from S3, 50 topped up from Dhan');
+  const job = readFileSync('lib/ml/iter18Job.ts', 'utf8');
+  assert.ok(job.includes('if (saved?.complete) { monthsS3++; return saved.c; }') && job.includes('from S3, ${monthsDhan'));
+});
