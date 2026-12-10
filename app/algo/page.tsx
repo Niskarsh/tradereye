@@ -807,6 +807,33 @@ function DownloadResults({ ml }: { ml: Ml }) {
   );
 }
 
+/** saves every iteration Algo Lab has filed, every run and every version, as one Markdown file (for a review of all of them) */
+function DownloadAll() {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const save = async () => {
+    setBusy(true); setErr('');
+    try {
+      const r = await fetch('/api/algo/export', { cache: 'no-store' });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message ?? `HTTP ${r.status}`);
+      const name = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? 'algo-lab-all-iterations.md';
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(await r.blob());
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <button onClick={save} disabled={busy} className="flex h-10 items-center gap-2 rounded-xl border border-brand-accent px-4 text-xs font-black text-brand-accent disabled:opacity-50">
+        {busy ? 'Gathering every iteration…' : 'Download every iteration (.md)'}
+      </button>
+      {err && <p className="text-[11px] text-data-red-text">{err}</p>}
+    </div>
+  );
+}
+
 export default function AlgoPage() {
   const [ml, setMl] = useState<Ml | null | undefined>(undefined);
   const [history, setHistory] = useState<Head[]>([]);
@@ -840,7 +867,7 @@ export default function AlgoPage() {
           <p className="text-[9px] font-bold uppercase tracking-[0.2em] text-ink-3">Machine learning on every stock, every 10 minutes · trained on the past, tested month by month on what it had not seen</p>
         </header>
         {(history.length > 0 || live) && <Picker history={history} live={live} ml={ml} run={run ?? ''} open={open} />}
-        {ml && <div className="flex justify-end"><DownloadResults ml={ml} /></div>}
+        {(ml || history.length > 0) && <div className="flex flex-wrap justify-end gap-2">{ml && <DownloadResults ml={ml} />}<DownloadAll /></div>}
         <RunIterationCard onDone={() => setReload((n) => n + 1)} />
         {err && <p className="text-xs text-data-red-text">{err}</p>}
         {ml === undefined && !err && <p className="flex items-center gap-2 text-xs text-ink-3"><Loader2 className="h-4 w-4 animate-spin" />Loading…</p>}
