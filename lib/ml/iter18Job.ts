@@ -198,10 +198,13 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
   plan.sort((a, b) => a.symbol.localeCompare(b.symbol));
   log(`${band}: ${plan.length} stocks, ${plan.reduce((a, p) => a + p.days.length, 0)} stock-days`);
 
+  // where the 1-minute months came from, for the progress line (a finished month is kept in S3; the current one is asked again)
+  let monthsS3 = 0, monthsDhan = 0;
   const loadMonth = async (ins: { symbol: string; securityId: string; segment: string; instrument: string }, month: string): Promise<Candles> => {
     const key = monthKey(ins.symbol, month);
     const saved = await getJson<{ v: 1; complete: boolean; c: Candles }>(deps.store, key).catch(() => undefined);
-    if (saved?.complete) return saved.c;
+    if (saved?.complete) { monthsS3++; return saved.c; }
+    monthsDhan++;
     const last = lastDayOfMonth(month);
     const c = await dhanCall(() => deps.dhan.intraday({ securityId: ins.securityId, segment: ins.segment, instrument: ins.instrument, from: `${month}-01`, to: last < today ? last : today, interval: 1 }));
     await putJson(deps.store, key, { v: 1, symbol: ins.symbol, securityId: ins.securityId, month, complete: last < today, savedAt: now(), c }).catch(() => {});
@@ -276,7 +279,7 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
       stockDays++;
     }
     done++;
-    await status(`${band}: building the dataset`, done, plan.length);
+    await status(`${band}: building the dataset (1-minute months: ${monthsS3.toLocaleString('en-IN')} from S3, ${monthsDhan.toLocaleString('en-IN')} from Dhan)`, done, plan.length);
   });
   grid.close({ runId, from: fromAll, to, mid: to, riskInr: DEFAULT_PARAMS.riskInr });
   steps?.close();
