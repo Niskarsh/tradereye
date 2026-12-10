@@ -1,0 +1,81 @@
+# Algo Lab iteration 27: how far TP2 scales. Iteration 26's C and TP2 trades (from its last finished run's files while
+# GitHub keeps them, then from the copy this run keeps in S3) ridden again from S3 out by 15:09 at ₹300 to ₹50k risk, with
+# each size's charges, market impact and capital (scripts/ml_iter27.py). No Dhan token, no models: minutes.
+# Started only by the Run button on Algo Lab. Research only: its result goes only to the iteration ledger.
+#
+# The repo is public, so this log is public: the jobs print progress only.
+name: Algo Lab iteration 27
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run id (set by tradereye's Run button)
+        required: true
+        type: string
+
+concurrency:
+  group: algo-lab-27
+  cancel-in-progress: false
+
+permissions:
+  contents: write  # only to tag the code of this iteration
+  actions: read    # to read iteration 26's run files
+
+jobs:
+  sizes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet numpy pandas scikit-learn
+      - name: Iteration 26's trades (its last finished run, while GitHub keeps its files)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p ml-data/run
+          id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow algo-lab-26.yml --status success -L 1 --json databaseId -q '.[0].databaseId')
+          if [ -n "$id" ]; then
+            echo "iteration 26 run $id"
+            gh run download "$id" -R "$GITHUB_REPOSITORY" -p 'i26-main' -p 'i26-seed*' -D ml-data/run || echo "its files are gone: the S3 copy will be used"
+            find ml-data/run -name 'i26-main.json' -o -name 'i26-seed*.json' | xargs -r -I{} cp {} ml-data/
+          fi
+          python scripts/ml_iter27.py ml-data keep
+      - name: Ride them again at each size (S3 only)
+        run: npx --yes tsx@4 scripts/ml-iter27-replay.ts
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_S3_BUCKET_NAME: ${{ secrets.S3_BUCKET }}
+          NODE_OPTIONS: --max-old-space-size=6144
+          ML_DIR: ml-data
+      - name: Sizes, the rule
+        run: python scripts/ml_iter27.py ml-data merge
+      - name: File the result
+        if: ${{ always() }}
+        run: npx --yes tsx@4 scripts/ml-iter27-upload.ts
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_S3_BUCKET_NAME: ${{ secrets.S3_BUCKET }}
+          ML_DIR: ml-data
+      - name: Tag the code of this iteration
+        if: ${{ success() }}
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          git tag "algo-iter-27-${RUN_ID}" "$GITHUB_SHA"
+          git push origin "algo-iter-27-${RUN_ID}"
