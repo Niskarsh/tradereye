@@ -3,6 +3,7 @@ import type { Iter20 } from './iter20';
 import type { Iter21 } from './iter21';
 import type { Iter22 } from './iter22';
 import type { I23Block, I23Weight, Iter23 } from './iter23Result';
+import type { Iter24 } from './iter24';
 /**
  * One Algo Lab iteration as a Markdown file, for pasting into a chat with Claude: everything the Algo Lab page shows for
  * every version (not only the one open on screen). Built from the same JSON the page loads, so nothing new is fetched.
@@ -80,7 +81,7 @@ export interface ExportIter19 {
   intradayMissing?: string;
 }
 export interface ExportMl {
-  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; iter21?: Iter21; iter22?: Iter22; iter23?: Iter23; runId: string; code?: string | null; createdAt: number; changes?: string[];
+  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; iter21?: Iter21; iter22?: Iter22; iter23?: Iter23; iter24?: Iter24; runId: string; code?: string | null; createdAt: number; changes?: string[];
   period?: { from: string; to: string }; examFrom?: string; rows?: number; stocks?: number; days?: number; narrowStocks?: number;
   setup?: { maxPerDay?: number; maxPerSide?: number; riskInr?: number; trainMonths?: number; valMonths?: number };
   best?: string; locked?: string; strategies: Strat[];
@@ -338,7 +339,31 @@ function iter23Md(raw: ExportMl, it: Iter23): string {
   return parts.join('\n\n') + '\n';
 }
 
+/** iteration 24: the daily list on W */
+function iter24Md(raw: ExportMl, x: Iter24): string {
+  const when = new Date(raw.createdAt).toISOString().slice(0, 16).replace('T', ' ');
+  return [
+    `# Algo Lab iteration ${raw.iteration} — run ${raw.runId}`,
+    `- Run: ${when} UTC · code ${raw.code ?? '–'}${x.period ? `\n- Data: ${x.period.from} to ${x.period.to} · ${x.stocks ?? '–'} stocks (₹250–1000) · ${x.stocksPerDay ?? '–'} on the full list a day · draws: ${x.draws.join(', ')}` : ''}`,
+    '## What changed\n' + (raw.changes ?? []).map((c) => `- ${c}`).join('\n'),
+    `## Verdict (rule fixed before the run)\n**${x.verdict.outcome}**: ${x.verdict.message}`,
+    '## Every version (R after costs, ₹300 risk)\n' + table(
+      ['id', 'Version', 'Decide R/trade', 't', 'Decide R/month', 'R/month all', 'Exam R/month', 'Exam R/trade', 'Untouched', 'Shadow', 'Draws (decide R/trade)', 'Worst month', 'Deepest drop', '₹/month', 'Rule'],
+      x.table.map((y) => {
+        const v = x.versions.find((z) => z.id === y.id);
+        return [y.id, y.name, `${r(y.dev.netR)} (${y.dev.n})`, f(y.dev.t, 1), f(y.dev.rMonth), f(y.all.rMonth), y.exam.n ? f(y.exam.rMonth) : '–', y.exam.n ? `${r(y.exam.netR)} (${y.exam.n})` : '–',
+          y.untouched.n ? `${r(y.untouched.netR)} (t ${f(y.untouched.t, 1)}, ${y.untouched.n})` : '–', y.shadow.n ? `${r(y.shadow.netR)} (${y.shadow.n})` : '–',
+          Object.entries(y.draws).map(([k, d]) => `${k} ${r(d)}`).join(', '), `${f(y.all.worstMonth, 1)}R`, `${f(y.all.maxDD, 1)}R`, inr(y.money.perMonth),
+          y.id === x.control ? 'control' : y.id.startsWith('R') ? 'random list' : v?.pass ? 'PASS' : 'fail'];
+      })),
+    '## The rule, version by version\n' + x.versions.map((v) => `- **${v.id}** (${v.pass ? 'PASS' : 'fail'}): ${v.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}`).join('\n'),
+    x.weights?.length ? '## Where the edge lives (daily facts; how often W\'s short paid that morning, bottom vs top fifth, decide months)\n' + table(['Fact', 'Bottom fifth', 'Top fifth', 'Lift'], x.weights.map((w) => [w.fact, `${(w.low * 100).toFixed(1)}%`, `${(w.high * 100).toFixed(1)}%`, f(w.lift, 2)])) : '',
+    '## R by month\n' + x.table.map((y) => `- ${y.id}: ${Object.entries(y.byMonth).map(([m, v]) => `${m} ${f(v, 1)}R`).join(' · ')}`).join('\n'),
+  ].filter(Boolean).join('\n\n') + '\n';
+}
+
 export function mlToMarkdown(raw: ExportMl): string {
+  if (raw.iter24) return iter24Md(raw, raw.iter24);
   if (raw.iter23) return iter23Md(raw, raw.iter23);
   if (raw.iter22) return iter22Md(raw, raw.iter22);
   if (raw.iter21) return iter21Md(raw, raw.iter21);

@@ -1,0 +1,184 @@
+# Algo Lab iteration 24: the daily list on W (iteration 10's setup on every ₹250-1000 stock, ₹300 risk, 2 a day). Before
+# each day every stock is scored on facts known before the open (daily candles, today's gap); W trades only the day's best
+# 30 / 50 / 100 (scripts/ml_iter24.py). The daily candles come through the S3 copy (scripts/ml-swing-data.ts), the ₹250-1000
+# dataset after them (scripts/ml-iter18-grid.ts wide, STATUS=iter24), so this run's jobs never share Dhan's request limit.
+# Started only by the Run button on Algo Lab. Research only: its result goes only to the iteration ledger.
+#
+# The repo is public, so this log is public: the jobs print progress only. The Dhan token is not an input; tradereye leaves
+# it in S3 under the run id and the data job overwrites it the moment it has read it.
+name: Algo Lab iteration 24
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run id (set by tradereye's Run button)
+        required: true
+        type: string
+      override:
+        description: Keep running 08:40-11:15 on weekdays (slowed to 1 Dhan request a second there)
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: algo-lab-24
+  cancel-in-progress: false
+
+permissions:
+  contents: write  # only to tag the code of this iteration
+
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Daily candles since 2015
+        run: npx --yes tsx@4 scripts/ml-swing-data.ts
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          OVERRIDE: ${{ inputs.override }}
+          STATUS: iter24
+          HANDOFF_BANDS: wide
+          DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_S3_BUCKET_NAME: ${{ secrets.S3_BUCKET }}
+          ML_DIR: ml-data
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daily-i24
+          path: ml-data/daily.*
+          retention-days: 3
+          compression-level: 1
+
+  intraday-dataset:
+    needs: data
+    if: ${{ !cancelled() }}  # the data job hands the token over first: a failed daily download must not stop this part
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Intraday dataset (₹250-1000)
+        run: npx --yes tsx@4 scripts/ml-iter18-grid.ts
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          BAND: wide
+          STATUS: iter24
+          OVERRIDE: ${{ inputs.override }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_S3_BUCKET_NAME: ${{ secrets.S3_BUCKET }}
+          NODE_OPTIONS: --max-old-space-size=9216
+          ML_DIR: ml-data
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grid-i24
+          path: ml-data/grid.*
+          retention-days: 3
+          compression-level: 1
+
+  intraday-models:
+    needs: intraday-dataset
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [main, seed2, seed3, seed4, seed5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: grid-i24
+          path: ml-data
+      - uses: actions/download-artifact@v4
+        with:
+          name: daily-i24
+          path: ml-data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet numpy pandas scikit-learn
+      - name: Daily list, walk-forward (${{ matrix.shard }})
+        run: python scripts/ml_iter24.py ml-data ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: i24-${{ matrix.shard }}
+          path: ml-data/i24-${{ matrix.shard }}.json
+          retention-days: 2
+
+  intraday-rule:
+    needs: intraday-models
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: i24-*
+          path: ml-data
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet numpy pandas scikit-learn
+      - name: Weights, the rule
+        run: python scripts/ml_iter24.py ml-data merge
+      - uses: actions/upload-artifact@v4
+        with:
+          name: i24-result
+          path: ml-data/i24.json
+          retention-days: 3
+
+  finish:
+    needs: [data, intraday-dataset, intraday-models, intraday-rule]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: i24-result
+          path: ml-data
+      - name: File the iteration
+        run: npx --yes tsx@4 scripts/ml-iter24-upload.ts
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          ML_DIR: ml-data
+          INTRADAY: ${{ needs.intraday-rule.result }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_S3_BUCKET_NAME: ${{ secrets.S3_BUCKET }}
+      - name: Tag the code of this iteration
+        if: success()
+        continue-on-error: true
+        run: |
+          ITER=$(grep -oP '^ITERATION = \K\d+' scripts/ml_iter24.py)
+          git tag "algo-iter-${ITER}-${RUN_ID}" "$GITHUB_SHA"
+          git push origin "algo-iter-${ITER}-${RUN_ID}"
+        env:
+          RUN_ID: ${{ inputs.run_id }}
