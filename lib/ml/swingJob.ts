@@ -127,18 +127,24 @@ export async function runIter19Data(runId: string, startedAt: number, deps: I19D
   };
   const dailyFetch = async (securityId: string, segment: string, instrument: string, strict: boolean, pieces: [string, string][]) => {
     const parts: Candles[] = [];
-    let partial = false;
+    // a refused piece before the stock's first candle is the stock not being listed yet (nothing to miss): the copy is
+    // still complete and is saved. A refused piece after candles started is a real hole: used, never saved.
+    let partial = false, seen = false, refusedEarly = 0;
     for (const [a, b] of pieces) {
       let c: Candles;
       try { c = await dhanCall(() => deps.dhan.daily({ securityId, segment, instrument, from: a, to: new Date(Date.parse(`${b}T00:00:00Z`) + DAY).toISOString().slice(0, 10) })); }
       catch (e) {
         if (strict || e instanceof LiveWindowError || !(e instanceof DhanError) || e.isAuth || e.isNoDataPlan || e.isRateLimited) throw e;
         piecesSkipped++;
-        partial = true;
+        if (seen) partial = true; else refusedEarly++;
         continue;
       }
-      parts.push(inPiece(c, a, b, () => outside++));
+      const inside = inPiece(c, a, b, () => outside++);
+      if (inside.t.length) seen = true;
+      parts.push(inside);
     }
+    // every piece refused (or empty): nothing is known, so nothing is saved
+    if (!seen && refusedEarly) partial = true;
     return { c: joinCandles(parts), partial };
   };
   const nifty = await daily(NIFTY500.securityId, NIFTY500.segment, NIFTY500.instrument, true);
