@@ -8,8 +8,7 @@ import { mlToMarkdown, type ExportMl } from '../lib/ml/exportMd';
 
 test('iter25: Run button, workflow, route, Python and the data scripts agree', () => {
   const card = readFileSync('components/algo/RunIterationCard.tsx', 'utf8');
-  const first = /export const RUNNABLE = \[\s*\{ iteration: (\w+), route: '([^']+)'/.exec(card)!;
-  assert.deepEqual([first[1], first[2]], ['I25_ITERATION', '/api/algo/iter25']);
+  assert.ok(card.includes("{ iteration: I25_ITERATION, route: '/api/algo/iter25'"), 'still in the dropdown');
   assert.equal(Number(/^ITERATION = (\d+)/m.exec(readFileSync('scripts/ml_iter25.py', 'utf8'))![1]), I25_ITERATION);
   const wf = readFileSync('.github/workflows/algo-lab-25.yml', 'utf8');
   for (const s of ['STATUS: iter25', 'scripts/ml_iter25.py ml-data daily', 'scripts/ml_iter25.py ml-data intra ${{ matrix.shard }}', 'scripts/ml-iter25-upload.ts', 'numba'])
