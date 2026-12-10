@@ -138,6 +138,34 @@ size only after about 100 real trades average +0.05R or better after costs. The 
 November, so "its November" is what its never-stand-aside twin (`w10_f100_c3_g_ns`) traded in the Algo Lab run made after
 30 Nov. Even after a switch the December model can stand aside (its bar is set on Sep–Nov): then it trades nothing.
 
+## Iteration 26 (TP2), switched on from the page
+
+**TP2** (scripts/ml_live_w.py): iteration 10's setup on ₹250–1000 stocks without ETFs (the wide day list), but only the
+day's **best 50** may trade, with the **target at 2R** (1 usual daily range; the stop stays ½ of it), first 2 a day, sized by
+the page's risk. Algo Lab iterations 24 (the list), 26 (the 2R target) and its 15:09 re-check picked it.
+
+- **The day list** is made as the wide one; when it is done, `makeDailyContext` saves what ranking it needs
+  (`setups/live/<date>/daily-context.json.gz`): the Nifty 500's daily closes and NSE's results calendar around today (if NSE
+  refuses, no stock counts as reacting to results; the log says so).
+- **At 09:25** (the first close: today's open is in) every stock on the list is scored from its daily facts by the list model
+  (`lib/algoLive/dailyList.ts`, Python's `daily_facts` worked out the same way: tests/algoLiveDailyList.test.ts on a fixture
+  with gaps, a split, a late listing and results; the monthly check on the real data). The ranks are kept in the day's
+  state (`dayList`); a stock outside the best 50 is scored but never picked ("not in the day's best 50 (rank N)").
+- Everything else (closes, orders, protection, 15:08 square-off) is as iteration 10.
+
+### Each month (TP2)
+1. **Algo Lab → Run iteration 26** (outside 08:40–11:15 on weekdays; about 1.5 hours). Its files `grid-i26` and `daily-i26`
+   are the dataset (kept 3 days).
+2. **Make the model** on Algo Live (switched to TP2) or GitHub → Actions → **Algo Live model (TP2)**: it trains both models
+   (the trades and the list), checks the live engine scores both trees and works out the daily facts exactly as Python did
+   (scripts/ml-live-check.ts: it fails the run otherwise) and saves `setups/live/model-w.json.gz` (every month's kept under
+   `setups/live/models-w/`).
+
+### Switching (once, before the first TP2 day)
+1. Make the TP2 model for the month (above).
+2. On the page, before 08:45: switch to **Iteration 26 · TP2** (it disarms), make the day list (5–15 minutes), arm.
+3. At 09:25 check the "Ranked at …" line under the day list: the best 50 are listed. Nothing trades before it.
+
 ## Me vs Algo
 
 The **Me vs Algo** card on My Setups (under Backtest vs live) lists every filled order: what the algo proposed, what you did (journal),

@@ -1,6 +1,6 @@
 import { after, NextResponse } from 'next/server';
 import { errorResponse, guard } from '@/lib/live/guard';
-import { istNow, loadModelOf, loadSettings, loadState, scoreAt, SHORTLIST_SLOT, slotTime } from '@/lib/algoLive/engine';
+import { istNow, listInputOf, loadModelOf, loadSettings, loadState, scoreAt, SHORTLIST_SLOT, slotTime } from '@/lib/algoLive/engine';
 import { closeMsOf, decideClose, decidedTick } from '@/lib/algoLive/close';
 import { ScalerError } from '@/lib/algoLive/scaler';
 import { liveStore } from '@/lib/algoLive/store';
@@ -25,13 +25,13 @@ export async function POST(req: Request) {
   try {
     const settings = await loadSettings(liveStore);
     const model = await loadModelOf(liveStore, settings.version);
-    const wf = settings.version === 'wide' ? '"Algo Live model (wide)"' : '"Algo Live model"';
+    const wf = settings.version === 'wide' ? '"Algo Live model (wide)"' : settings.version === 'w' ? '"Algo Live model (TP2)"' : '"Algo Live model"';
     if (!model) return NextResponse.json({ error: 'NO_MODEL', message: `No live model in S3 yet: run the ${wf} workflow on GitHub.` }, { status: 409 });
     const trading = k >= model.rules.firstSlot && k <= model.rules.lastSlot && k % 10 === 0;
     if (!(k === SHORTLIST_SLOT || trading)) return NextResponse.json({ error: 'BAD_SLOT', message: `No decision at slot ${k}.` }, { status: 400 });
     const closeMin = 555 + k;
     if (now.min < closeMin) return NextResponse.json({ error: 'TOO_EARLY', message: `The ${slotTime(k)} candle has not closed yet.` }, { status: 425 });
-    if (model.month !== now.date.slice(0, 7)) return NextResponse.json({ error: 'OLD_MODEL', message: `The live model is for ${model.month}; this is ${now.date.slice(0, 7)}. ${settings.version === 'wide' ? 'Run Algo Lab, then' : 'Re-run the backtest and'} the ${wf} workflow.` }, { status: 409 });
+    if (model.month !== now.date.slice(0, 7)) return NextResponse.json({ error: 'OLD_MODEL', message: `The live model is for ${model.month}; this is ${now.date.slice(0, 7)}. ${settings.version === 'wide' ? 'Run Algo Lab, then' : settings.version === 'w' ? 'Run Algo Lab iteration 26, then' : 'Re-run the backtest and'} the ${wf} workflow.` }, { status: 409 });
     const first = await loadState(liveStore, now.date);
     if (!first.list.length) return NextResponse.json({ error: 'NO_LIST', message: 'Make the day list first.' }, { status: 409 });
     if ((first.version ?? 'narrow') !== settings.version) return NextResponse.json({ error: 'OTHER_LIST', message: `Today's day list was made for the ${first.version ?? 'narrow'} model, and Algo Live is switched to ${settings.version}: make the day list again.` }, { status: 409 });
@@ -40,7 +40,7 @@ export async function POST(req: Request) {
     const done = await decidedTick(now.date, k);
     if (done) return NextResponse.json({ tick: done.tick, orders: done.state.orders, armed: done.state.armed, already: true });
 
-    const res = await scoreAt(g.dhan, liveStore, model, now.date, first.list, k);
+    const res = await scoreAt(g.dhan, liveStore, model, now.date, first.list, k, await listInputOf(liveStore, model, first));
     // for the Charts page's "why": every stock's facts at this close, saved only after this answer has gone out
     // (orders included), so it can never slow or break the tick; a failed save just leaves this close unexplained
     try { after(() => saveCloseFacts(liveStore, now.date, k, res.facts)); } catch { /* outside a request scope: skip the save */ }
