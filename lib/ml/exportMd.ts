@@ -2,6 +2,7 @@ import { relabelSized } from './sized';
 import type { Iter20 } from './iter20';
 import type { Iter21 } from './iter21';
 import type { Iter22 } from './iter22';
+import type { I23Block, I23Weight, Iter23 } from './iter23Result';
 /**
  * One Algo Lab iteration as a Markdown file, for pasting into a chat with Claude: everything the Algo Lab page shows for
  * every version (not only the one open on screen). Built from the same JSON the page loads, so nothing new is fetched.
@@ -79,7 +80,7 @@ export interface ExportIter19 {
   intradayMissing?: string;
 }
 export interface ExportMl {
-  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; iter21?: Iter21; iter22?: Iter22; runId: string; code?: string | null; createdAt: number; changes?: string[];
+  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; iter21?: Iter21; iter22?: Iter22; iter23?: Iter23; runId: string; code?: string | null; createdAt: number; changes?: string[];
   period?: { from: string; to: string }; examFrom?: string; rows?: number; stocks?: number; days?: number; narrowStocks?: number;
   setup?: { maxPerDay?: number; maxPerSide?: number; riskInr?: number; trainMonths?: number; valMonths?: number };
   best?: string; locked?: string; strategies: Strat[];
@@ -302,7 +303,43 @@ function iter22Md(raw: ExportMl, it: Iter22): string {
   return parts.join('\n\n') + '\n';
 }
 
+/** iteration 23: the move-first search at ₹20,000 */
+function iter23Md(raw: ExportMl, it: Iter23): string {
+  const when = new Date(raw.createdAt).toISOString().slice(0, 16).replace('T', ' ');
+  const money = (b?: { perTrade: number; perMonth: number; t: number; n: number }) => (b ? `${inr(b.perTrade)}/trade (t ${f(b.t, 1)}, ${b.n}) · ${inr(b.perMonth)}/month` : '–');
+  const blockRows = (name: string, periods: Record<string, I23Block | undefined>) => Object.entries(periods).filter(([, b]) => b).map(([k, b]) => [name, k,
+    money(b!.pyramid), b!.onePiece ? inr(b!.onePiece.perMonth) : '–', b!.fullSize ? inr(b!.fullSize.perMonth) : '–', inr((b!.candleTrail ?? b!.tenDayLowTrail)?.perMonth),
+    b!.randomPerTrade == null ? '–' : inr(b!.randomPerTrade), `${inr(b!.vsRandom.perTrade)} (t ${f(b!.vsRandom.t, 1)})`]);
+  const head = ['Version', 'Period', 'Pyramid', 'One piece ₹/month', 'Full size ₹/month', 'Other trail ₹/month', 'Random ₹/trade', 'Above random'];
+  const wt = (title: string, w?: I23Weight[]) => (w?.length ? `### ${title}\n` + table(['Fact', 'Move rate, bottom fifth', 'Top fifth', 'Lift'], w.map((x) => [x.fact, `${(x.low * 100).toFixed(2)}%`, `${(x.high * 100).toFixed(2)}%`, f(x.lift, 2)])) : '');
+  const parts = [`# Algo Lab iteration ${raw.iteration} — run ${raw.runId}`, `- Run: ${when} UTC · code ${raw.code ?? '–'}`, '## What changed\n' + (raw.changes ?? []).map((c) => `- ${c}`).join('\n')];
+  const x = it.intraday;
+  if (!x) parts.push(`## Intraday\n${it.intradayMissing ?? 'missing'}`);
+  else {
+    parts.push(`## Intraday verdict (rule fixed before the run)\n**${x.verdict.outcome}**: ${x.verdict.message}`);
+    parts.push(`- Data: ${x.period?.from ?? '–'} to ${x.period?.to ?? '–'} · ${x.stocks ?? '–'} stocks · draws: ${x.draws.join(', ')} · moves: ${Object.entries(x.moveRate ?? {}).map(([k, v]) => `${k} ${(v * 100).toFixed(1)}%`).join(', ')}`);
+    parts.push('## Intraday: every version (₹ at ₹20,000, after charges)\n' + table(head, x.table.flatMap((r) => blockRows(r.id, { dev: r.dev, exam: r.exam, shadow: r.shadow }))));
+    parts.push('## Intraday: untouched months, draws, the rule\n' + x.table.map((r) => `- **${r.id}** (${r.pass ? 'PASS' : 'fail'}${r.addingWorks == null ? '' : `; adding ${r.addingWorks ? 'works' : 'does not beat one piece / full size'}`}${r.trailBetter != null ? `; candle trail ${r.trailBetter ? 'beats' : 'does not beat'} the 1-unit trail` : ''}): untouched ${r.untouched ? money(r.untouched) : '–'} · draws ${Object.entries(r.draws).map(([k, v]) => `${k} ${inr(v)}`).join(', ')} · ${r.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}`).join('\n'));
+    parts.push('## Intraday: what came before a move\n' + Object.entries(x.weights ?? {}).map(([k, w]) => wt(k, w)).join('\n\n'));
+    parts.push('## Intraday ₹ by month (pyramid)\n' + x.table.map((r) => `- ${r.id}: ${Object.entries(r.byMonth).map(([m, v]) => `${m} ${inr(v)}`).join(' · ')}`).join('\n'));
+  }
+  const d = it.daily;
+  if (!d) parts.push(`## Multi-day\n${it.dailyMissing ?? 'missing'}`);
+  else {
+    parts.push(`## Multi-day verdict (rule fixed before the run)\n**${d.verdict.outcome}**: ${d.verdict.message}`);
+    parts.push(`- Data: ${d.period?.from ?? '–'} to ${d.period?.to ?? '–'} · ${d.stocks ?? '–'} stocks · ${d.candidates.toLocaleString('en-IN')} liquid stock-days · periods: ${Object.entries(d.periods).map(([k, v]) => `${k} ${v}`).join(', ')} · moves: A ${(d.moveRate.A * 100).toFixed(1)}%, B ${(d.moveRate.B * 100).toFixed(1)}% · move size (units) ${Object.entries(d.moveSize).map(([q, v]) => `${q}: ${v}`).join(', ')}`);
+    parts.push('## Multi-day: every version (₹ at ₹20,000, after charges)\n' + table(head, d.table.flatMap((r) => blockRows(r.id, r.periods as unknown as Record<string, I23Block>))));
+    parts.push('## Multi-day: draws, the rule\n' + d.table.map((r) => `- **${r.id}** (${r.pass ? 'PASS' : 'fail'}${r.addingWorks == null ? '' : `; adding ${r.addingWorks ? 'works' : 'does not beat one piece / full size'}`}; held ${r.holdDays} days): draws ${Object.entries(r.draws).map(([k, v]) => `${k} ${inr(v)}`).join(', ')} · ${r.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}`).join('\n'));
+    parts.push(`## Multi-day: the end\n${d.end.message}\n\n` + (d.end.rules?.length ? table(['Bar', 'Trades acted on', 'Decide: learned end', 'Decide: trail', 'Exam: learned end', 'Exam: trail', 'Untouched: learned end', 'Untouched: trail'],
+      d.end.rules.map((r) => [r.thr, r.actedOn, inr(r.dev.learnedEnd), inr(r.dev.trail), inr(r.exam.learnedEnd), inr(r.exam.trail), inr(r.untouched.learnedEnd), inr(r.untouched.trail)])) : '') + '\n\n' + wt('What the day a move peaked looked like', d.end.facts));
+    parts.push('## Multi-day: what came before a move\n' + wt('A', d.weights.A) + '\n\n' + wt('B', d.weights.B));
+    parts.push('## Multi-day: the latest trades (cash A)\n' + table(['Signal day', 'Stock', '₹', 'Days held', 'Run (units)'], (d.details['DA-cash'] ?? []).map((r) => r)));
+  }
+  return parts.join('\n\n') + '\n';
+}
+
 export function mlToMarkdown(raw: ExportMl): string {
+  if (raw.iter23) return iter23Md(raw, raw.iter23);
   if (raw.iter22) return iter22Md(raw, raw.iter22);
   if (raw.iter21) return iter21Md(raw, raw.iter21);
   if (raw.iter20) return iter20Md(raw, raw.iter20);

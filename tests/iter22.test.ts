@@ -5,10 +5,9 @@ import { I22_ITERATION } from '../lib/ml/iter22Meta';
 import { buildIter22, type I22Intraday, type I22P } from '../lib/ml/iter22';
 import { mlToMarkdown, type ExportMl } from '../lib/ml/exportMd';
 
-test('iter22: the Run button starts iteration 22 first; workflow, route and Python agree', () => {
+test('iter22: the Run button can still start iteration 22; workflow, route and Python agree', () => {
   const card = readFileSync('components/algo/RunIterationCard.tsx', 'utf8');
-  const first = /export const RUNNABLE = \[\s*\{ iteration: (\w+), route: '([^']+)'/.exec(card)!;
-  assert.deepEqual([first[1], first[2]], ['I22_ITERATION', '/api/algo/iter22']); // the newest iteration is the one Run button
+  assert.ok(card.includes("{ iteration: I22_ITERATION, route: '/api/algo/iter22', question: I22_QUESTION }")); // still in the dropdown
   const py = readFileSync('scripts/ml_iter22.py', 'utf8');
   assert.equal(Number(/^ITERATION = (\d+)/m.exec(py)![1]), I22_ITERATION);
   const wf = readFileSync('.github/workflows/algo-lab-22.yml', 'utf8');

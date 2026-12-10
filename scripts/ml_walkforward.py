@@ -60,6 +60,7 @@ NEUTRAL_MIN = 20  # at least this many stocks at that minute to rank them
 RANKED = ['retOpenPct', 'rvolSame', 'rsDay', 'rs30', 'distVwapAtr', 'ret30Atr', 'tVol', 'rangeAdr', 'atrPct', 'habitClose', 'ret5d']
 RISK = 300.0
 MIN_LEAF = 1500
+EXTRA_Y = {}  # label -> (clip low, clip high): an iteration's own training labels (none by default)
 MAX_FIT_ROWS = 400_000  # per ensemble member (each sees its own sample)
 
 _WIDE = {'kind': 'dir', 'L': 'wbL', 'S': 'wbS', 'Lg': 'wbLg', 'Sg': 'wbSg', 'L1': 'wbL1', 'S1': 'wbS1', 'L3': 'wbL3', 'S3': 'wbS3', 'noMarket': True}
@@ -340,6 +341,9 @@ def main(d):
     mi = df['month'].map({m: i for i, m in enumerate(months)}).fillna(-1).astype(int).values  # -1 = untouched
     # learn on results clipped to [-3, 3] (gaps and data errors must not steer the model); trades are scored on the real result
     y = {c: df[c].clip(-3, 3).values.astype(np.float32) for c in ('wbL', 'wbS', 'ccL', 'ccS', 'nbS', 'fbS') if c in df.columns}
+    for c, (lo, hi) in EXTRA_Y.items():  # an iteration's own labels, with their own clip (iteration 23: rupees)
+        if c in df.columns:
+            y[c] = df[c].clip(lo, hi).values.astype(np.float32)
 
     res = {st['id']: {'trades': [], 'months': [], 'gain': np.zeros(len(feats)), 'ic': []} for st in STRATEGIES}
     y['excess'] = df['excess'].clip(-3, 3).values.astype(np.float32)

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { DhanError, parseScripMaster, SCRIP_MASTER_URL, type Candles, type DhanClient } from '../dhan';
 import { toSessions, type Session } from '../live/enrich';
 import { joinCandles } from '../candles/store';
+import { cachedDaily } from '../candles/dailyCache';
 import { DEFAULT_PARAMS } from '../setups/engine';
 import { monthsNeeded, screenerDays, SCREENER } from '../setups/universe';
 import { getJson, monthKey, putJson, type RunStatus, type Store } from '../setups/store';
@@ -13,6 +14,7 @@ import { etfSymbols, inLiveWindow, istDate, istMinute, wideDays } from './wide';
 import { I18_STEP_COLS, iter18Day } from './iter18';
 import { I18_STATUS_KEY } from './iter18Meta';
 import { I21_COLS, iter21Day } from './iter21Sim';
+import { I23_COLS, iter23Day } from './iter23';
 
 /**
  * Algo Lab iteration 18, step 1: the dataset, for one price band. 'narrow': the universe, the period and every row are those of
@@ -54,6 +56,8 @@ export interface I18Deps {
   entries?: boolean;
   /** (iteration 22) the dataset only: no steps.bin, no entry.bin */
   plain?: boolean;
+  /** (iteration 23) the dataset with the move-first columns appended (lib/ml/iter23.ts), no steps.bin */
+  moves?: boolean;
 }
 
 async function pool<T>(items: T[], n: number, fn: (x: T, i: number) => Promise<void>) {
@@ -165,7 +169,13 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
 
   const today = new Date(now() + IST).toISOString().slice(0, 10);
   const fromAll = deps.from ?? I18_FROM;
-  const niftyDaily = await dhanCall(() => deps.dhan.daily({ securityId: NIFTY500.securityId, segment: NIFTY500.segment, instrument: NIFTY500.instrument, from: addDays(fromAll, -70), to: today }));
+  // daily candles through the S3 copy (lib/candles/dailyCache.ts): the same window as before (up to yesterday), and only the
+  // days since the last run are asked of Dhan
+  const yesterday = addDays(today, -1);
+  const dailyOf = async (ins: { securityId: string; segment: string; instrument: string }, from: string) =>
+    (await cachedDaily(deps.store, ins.securityId, ins.segment, from, yesterday,
+      async (a, b) => ({ c: await dhanCall(() => deps.dhan.daily({ securityId: ins.securityId, segment: ins.segment, instrument: ins.instrument, from: a, to: addDays(b, 1) })), partial: false }))).c;
+  const niftyDaily = await dailyOf(NIFTY500, addDays(fromAll, -70));
   const sessions = [...new Set(niftyDaily.t.map(dateOf))].sort();
   const to = sessions.at(-1);
   if (!to) throw new Error('Dhan returned no Nifty 500 daily candles.');
@@ -173,7 +183,7 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
   const plan: { symbol: string; securityId: string; days: { date: string; narrow: boolean }[]; daily: Candles }[] = [];
   await pool(universe, deps.concurrency ?? 4, async (u, i) => {
     try {
-      const daily = await dhanCall(() => deps.dhan.daily({ securityId: u.securityId, segment: 'NSE_EQ', instrument: 'EQUITY', from: addDays(fromAll, -1150), to: today }));
+      const daily = await dailyOf({ securityId: u.securityId, segment: 'NSE_EQ', instrument: 'EQUITY' }, addDays(fromAll, -1150));
       const days = deps.wide ? wideDays(daily, fromAll, to) : screenerDays(daily, SCREENER, fromAll, to).map((date) => ({ date, narrow: true }));
       if (days.length) plan.push({ ...u, days, daily });
     } catch (e) { perStock(e); }
@@ -198,8 +208,8 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
     await status(`${band}: Nifty 500 1-minute history`);
   }
 
-  const grid = new GridWriter(deps.gridDir, deps.wide ? ['inNarrow'] : []);
-  const steps = deps.entries || deps.plain ? undefined : new StepWriter(deps.gridDir);
+  const grid = new GridWriter(deps.gridDir, deps.moves ? [...I23_COLS, ...(deps.wide ? ['inNarrow'] : [])] : deps.wide ? ['inNarrow'] : []);
+  const steps = deps.entries || deps.plain || deps.moves ? undefined : new StepWriter(deps.gridDir);
   const entries = deps.entries ? new EntryWriter(deps.gridDir) : undefined;
   let done = 0, stockDays = 0, skipped = 0;
   await pool(plan, deps.concurrency ?? 4, async (p) => {
@@ -217,6 +227,14 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
       const cut = dailyDates.findIndex((x) => x >= date), end = cut < 0 ? dailyDates.length : cut;
       const daily: Candles = { t: p.daily.t.slice(0, end), o: p.daily.o.slice(0, end), h: p.daily.h.slice(0, end), l: p.daily.l.slice(0, end), c: p.daily.c.slice(0, end), v: p.daily.v.slice(0, end) };
       const inp = { date, history: sess.slice(Math.max(0, i - 20), i), day: sess[i].bars, nifty: n.bars, daily, riskInr: DEFAULT_PARAMS.riskInr, pocRows: DEFAULT_PARAMS.pocRows, wide: deps.wide };
+      if (deps.moves) {
+        // the move-first columns ride in each row (the writer's per-day extras would land on top of them)
+        const rows = iter23Day(inp);
+        if (!rows.length) continue;
+        grid.add(p.symbol, date, deps.wide ? rows.map((r) => [...r, narrow ? 1 : 0]) : rows);
+        stockDays++;
+        continue;
+      }
       if (deps.plain) {
         const rows = gridDay(inp);
         if (!rows.length) continue;
@@ -249,7 +267,7 @@ export async function runIter18Grid(runId: string, startedAt: number, deps: I18D
   entries?.close();
   const looks = steps?.rows ?? entries?.rows ?? 0;
   log(`${band} dataset: ${grid.rows} rows, ${looks} ${entries ? 'entry records' : 'looks'}, ${stockDays} stock-days (skipped ${skipped})`);
-  const phase = deps.plain
+  const phase = deps.plain || deps.moves
     ? `${band} dataset done; training the models on ${grid.rows.toLocaleString('en-IN')} moments (5 draws, a few hours)`
     : entries
     ? `${band} dataset done; training the models on ${grid.rows.toLocaleString('en-IN')} moments (5 draws, a few hours), then the entries are compared`

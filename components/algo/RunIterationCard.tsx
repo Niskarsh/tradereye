@@ -11,9 +11,11 @@ import { I19_ITERATION, I19_QUESTION } from '@/lib/ml/iter19Meta';
 import { I20_ITERATION, I20_QUESTION } from '@/lib/ml/iter20Meta';
 import { I21_ITERATION, I21_QUESTION } from '@/lib/ml/iter21Meta';
 import { I22_ITERATION, I22_QUESTION } from '@/lib/ml/iter22Meta';
+import { I23_ITERATION, I23_QUESTION } from '@/lib/ml/iter23Meta';
 
 /** Iterations the Run button can start, newest first. A new iteration goes at the top of this list. */
 export const RUNNABLE = [
+  { iteration: I23_ITERATION, route: '/api/algo/iter23', question: I23_QUESTION },
   { iteration: I22_ITERATION, route: '/api/algo/iter22', question: I22_QUESTION },
   { iteration: I21_ITERATION, route: '/api/algo/iter21', question: I21_QUESTION },
   { iteration: I20_ITERATION, route: '/api/algo/iter20', question: I20_QUESTION },
