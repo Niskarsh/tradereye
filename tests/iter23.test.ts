@@ -110,3 +110,30 @@ test('iter23: the filed result and its Markdown carry both parts', () => {
   const md = mlToMarkdown(ml as unknown as ExportMl);
   for (const s of ['# Algo Lab iteration 23', 'Intraday A passes.', 'rvolSame', '## Multi-day\nThe multi-day part was cancelled.', '2026-07 ₹1,800']) assert.ok(md.includes(s), s);
 });
+
+test('daily cache: a stock listed after 2015 (Dhan refuses its early pieces) is still saved; a hole after its first candle is not', async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { runIter19Data } = await import('../lib/ml/swingJob');
+  const { DhanError } = await import('../lib/dhan');
+  const { dailyCacheKey } = await import('../lib/candles/dailyCache');
+  const files = new Map<string, Uint8Array>();
+  const store = { get: async (k: string) => files.get(k), put: async (k: string, b: Uint8Array) => { files.set(k, b); } };
+  const csv = 'SEM_EXM_EXCH_ID,SEM_SEGMENT,SEM_SMST_SECURITY_ID,SEM_INSTRUMENT_NAME,SEM_TRADING_SYMBOL,SEM_SERIES\nNSE,E,11,EQUITY,AAA,EQ\nNSE,E,22,EQUITY,NEWCO,EQ\nNSE,E,33,EQUITY,HOLEY,EQ\n';
+  const refuse = () => new DhanError(400, 'DH-905', 'no data for this range');
+  const daily = async (q: { securityId: string; from: string; to: string }) => {
+    const from = Date.parse(`${q.from}T04:00:00Z`) / 1000, to = Date.parse(`${q.to}T04:00:00Z`) / 1000;
+    if (q.securityId === '22' && q.from < '2023-01-01') throw refuse(); // listed in 2023
+    if (q.securityId === '33' && q.from <= '2024-12-31' && q.to >= '2024-01-01') throw refuse(); // a hole in 2024
+    const d = { t: [] as number[], o: [] as number[], h: [] as number[], l: [] as number[], c: [] as number[], v: [] as number[] };
+    for (let x = from; x < to; x += 86400) { if (q.securityId === '22' && x < Date.parse('2023-01-01T00:00:00Z') / 1000) continue; d.t.push(x); d.o.push(300); d.h.push(303); d.l.push(297); d.c.push(300); d.v.push(4e6); }
+    return d;
+  };
+  const dir = join(mkdtempSync(join(tmpdir(), 'cache-')), 'ml-data');
+  let t = Date.parse('2026-12-06T20:00:00+05:30');
+  await runIter19Data('r', t, { store, dhan: { daily }, fetchText: async () => csv, dir, now: () => (t += 1), minGapMs: 0, results: false });
+  assert.ok(files.has(dailyCacheKey('11')), `a full history is saved: ${[...files.keys()].join(', ')}`);
+  assert.ok(files.has(dailyCacheKey('22')), 'a stock listed in 2023 is saved (its early pieces had nothing to miss)');
+  assert.ok(!files.has(dailyCacheKey('33')), 'a hole after the first candle is never saved');
+});
