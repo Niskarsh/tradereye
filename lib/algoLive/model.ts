@@ -25,8 +25,13 @@ export interface LiveModel {
     /** (wide model) the position size the bar was chosen at (₹10 lakh); live it trades the page's own position size */
     positionInr?: number;
   };
-  /** (from Dec 2026) which day list the model learned on: 'narrow' (₹250-340, iteration 10) or 'wide' (₹250-1000, iteration 15) */
-  universe?: 'narrow' | 'wide';
+  /** (from Dec 2026) which day list the model learned on: 'narrow' (₹250-340, iteration 10), 'wide' (₹250-1000, iteration
+   *  15) or 'w' (₹250-1000 with the day's best 50 from a list ranked before the open, iteration 26's TP2) */
+  universe?: 'narrow' | 'wide' | 'w';
+  /** (TP2) the list model: its facts (lib/algoLive/dailyList.ts), the trees, how many of the day's best may trade, and parity
+   *  rows (the facts as Python worked them out, with sklearn's score) */
+  list?: { top: number; features: string[]; train: [string, string] | null; models: { baseline: number; trees: Tree[] }[];
+    parity: { rows: (number | null)[][]; pred: number[]; days: string[]; syms: string[]; worst: number } };
   /** (wide model) the market gate: its rule, the market's 20-day move per day to the data's end, and which of those were hot */
   gate?: { days: number; min: number; q: number; history: [string, number | null][]; hot: string[] };
   models: { baseline: number; trees: Tree[] }[];
@@ -37,10 +42,13 @@ export const MODEL_KEY = 'setups/live/model.json.gz';
 /** the wide model (scripts/ml_live_wide.py, workflow "Algo Live model (wide)"), traded only when the page is switched to it */
 export const WIDE_MODEL_KEY = 'setups/live/model-wide.json.gz';
 /** where every month's models are kept, per version */
-export const MODELS_PREFIX = { narrow: 'setups/live/models/', wide: 'setups/live/models-wide/' } as const;
+/** the TP2 model (iteration 26's pick: scripts/ml_live_w.py, workflow "Algo Live model (TP2)"), traded only when the page is switched to it */
+export const W_MODEL_KEY = 'setups/live/model-w.json.gz';
+export const MODELS_PREFIX = { narrow: 'setups/live/models/', wide: 'setups/live/models-wide/', w: 'setups/live/models-w/' } as const;
 export type Version = keyof typeof MODELS_PREFIX;
-export const modelKey = (v: Version) => (v === 'wide' ? WIDE_MODEL_KEY : MODEL_KEY);
-export const versionOf = (m: Pick<LiveModel, 'universe'>): Version => (m.universe === 'wide' ? 'wide' : 'narrow');
+export const VERSIONS: Version[] = ['narrow', 'wide', 'w'];
+export const modelKey = (v: Version) => (v === 'wide' ? WIDE_MODEL_KEY : v === 'w' ? W_MODEL_KEY : MODEL_KEY);
+export const versionOf = (m: Pick<LiveModel, 'universe'>): Version => (m.universe === 'wide' ? 'wide' : m.universe === 'w' ? 'w' : 'narrow');
 
 function walk(t: Tree, x: ArrayLike<number>): number {
   let i = 0;

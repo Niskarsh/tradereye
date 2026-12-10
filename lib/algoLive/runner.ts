@@ -5,13 +5,14 @@ import { getJson, putJson } from '../setups/store';
 import { saveCloseFacts } from '../chart/algo';
 import { closeMsOf, decideClose } from './close';
 import {
-  istNow, loadModelOf, loadSettings, loadState, NIFTY, note, saveState, scoreFrom, slotTime, stockKey,
+  istNow, listInputOf, loadModelOf, loadSettings, loadState, NIFTY, note, saveState, scoreFrom, slotTime, stockKey,
   type ListItem, type Settings, type StockPrep,
 } from './engine';
 import { feedKey, mergeBars, MinuteBars, parityOf, parseFeedQuotes, type ParityStock } from './liveBars';
 import type { LiveModel } from './model';
 import { scaler, type ScalerStatus } from './scaler';
 import { liveStore } from './store';
+import type { DailyContext, ListRank } from './dailyList';
 
 /**
  * Algo Live's live-feed engine (8 Dec 2026): decides each 10-minute close within about a second, on this server, instead
@@ -50,6 +51,8 @@ export interface EngineInfo {
 
 interface Day {
   date: string; listKey: string; list: ListItem[]; version: string; preps: Map<string, StockPrep>; sessions: Map<string, Session[]>;
+  /** (TP2) the day's list once ranked, and the context to rank it */
+  dayList?: ListRank[]; listCtx?: DailyContext | null;
   /** symbol -> feed key, and back */
   keyOf: Map<string, string>; symOf: Map<string, string>;
   feeds: Map<string, MinuteBars>;
@@ -297,7 +300,14 @@ async function runClose(d: Day, k: number, closeMs: number): Promise<void> {
       while (i < gaps.length) { const s = gaps[i++]; try { await fetchRest(d, s); const r = d.rest.get(s)!; today.set(s, r.bars.filter((b) => b.t < closeAt)); } catch { /* left out: "no data" */ } }
     }));
   }
-  const res = scoreFrom(model, d.date, d.list, k, d.preps, today, niftyM.bars, (p) => d.sessions.get(p.symbol) ?? []);
+  // (TP2) the day's list: kept once ranked (the state has it after the first close), else what ranking it needs
+  if (model.list && !d.dayList?.length) {
+    const li = await listInputOf(liveStore, model, await loadState(liveStore, d.date)).catch(() => undefined);
+    if (li?.dayList?.length) d.dayList = li.dayList; else d.listCtx = li?.ctx ?? d.listCtx;
+  }
+  const res = scoreFrom(model, d.date, d.list, k, d.preps, today, niftyM.bars, (p) => d.sessions.get(p.symbol) ?? [],
+    model.list ? (d.dayList?.length ? { dayList: d.dayList } : { ctx: d.listCtx ?? null }) : undefined);
+  if (res.dayList?.length) d.dayList = res.dayList;
   const r = await decideClose({ token: E.token!, settings, model, date: d.date, k, res, closeMs, by: 'engine', status: pre?.status ?? null, statusError: pre?.error ?? (pre ? undefined : 'not read before the close') });
   E.info.lastClose = { slot: k, decidedMs: r.tick.at - closeMs, feedMinutes, restFetched: gaps.length, at: Date.now() };
   if (!r.already) void saveCloseFacts(liveStore, d.date, k, res.facts).catch(() => undefined);

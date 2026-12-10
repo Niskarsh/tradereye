@@ -44,6 +44,12 @@ export async function decideClose(c: CloseInput): Promise<{ tick: TickLog; state
     const s = await loadState(liveStore, date);
     if (s.ticks[String(k)]) return { tick: s.ticks[String(k)], state: s, already: true };
     s.model = { month: model.month, threshold: model.threshold, standAside: model.standAside, createdAt: model.createdAt, version: settings.version, iteration: model.iteration };
+    // (TP2) the day's list, ranked at its first close: kept for the rest of the day
+    if (res.dayList?.length && !s.dayList?.length) {
+      s.dayList = res.dayList; s.dayListAt = Date.now();
+      const top = res.dayList.filter((x) => x.inList).sort((a, b) => a.rank! - b.rank!).map((x) => x.symbol);
+      note(s, `${slotTime(k)}: day list ranked from daily facts and today's open: ${res.dayList.filter((x) => x.rank !== null).length} stocks, the best ${top.length} may trade (${top.slice(0, 10).join(', ')}${top.length > 10 ? ', ...' : ''})`);
+    }
     const trading = k >= model.rules.firstSlot && k <= model.rules.lastSlot && k % 10 === 0;
     if (trading) {
       let st = c.status ?? null, err = c.statusError;

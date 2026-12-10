@@ -17,19 +17,21 @@ import { modelMonths } from '@/lib/algoLive/modelMonth';
  * second of each: this page hands it the Dhan token (every 30 s while open) and shows what it does. Only when the engine
  * is not live does the page run a close itself (the old way: Dhan's candles fetched after the close, about a minute).
  *
- * Which iteration it trades is switched at the top: iteration 10 (narrow: ₹250-340, 2 a day, sized by risk) or iteration
- * 15 (wide: ₹250-1000, ₹100 crore+ a day, 3 a day, the market gate, sized by position). Each has its own monthly model.
+ * Which iteration it trades is switched at the top: iteration 10 (narrow: ₹250-340, 2 a day, sized by risk), iteration 15
+ * (wide: ₹250-1000, ₹100 crore+ a day, 3 a day, the market gate, sized by position) or iteration 26's TP2 (₹250-1000, the
+ * day's best 50 ranked at 09:25, 2 a day, target 2R, sized by risk). Each has its own monthly model.
  */
 
-interface Scored { symbol: string; pred: number | null; price?: number; adr?: number; above: boolean; note?: string; turnover?: number; thin?: boolean }
+interface Scored { symbol: string; pred: number | null; price?: number; adr?: number; above: boolean; note?: string; turnover?: number; thin?: boolean; listRank?: number | null }
 interface Tick { slot: number; at: number; scored: Scored[]; picked: string[]; note: string; missing: string[] }
 interface Order { symbol: string; securityId?: string; slot: number; pred: number; price: number; adr: number; qty: number; stop: number; target: number; correlationId: string; sentAt: number; orderId?: string; status: string; error?: string; avgPrice?: number }
 interface Item { symbol: string; securityId: string; prevClose: number; avgVol: number }
-type Version = 'narrow' | 'wide';
+type Version = 'narrow' | 'wide' | 'w';
+interface ListRank { symbol: string; score: number | null; rank: number | null; inList: boolean }
 interface Gate { move: number | null; bar: number | null; hot: boolean; history: number; stocks: number }
-interface State { date: string; list: Item[]; listAt?: number; candidates?: number; vetoes: string[]; armed: boolean; ticks: Record<string, Tick>; orders: Order[]; log: { at: number; msg: string }[]; version?: Version; gate?: Gate }
+interface State { date: string; list: Item[]; listAt?: number; candidates?: number; vetoes: string[]; armed: boolean; ticks: Record<string, Tick>; orders: Order[]; log: { at: number; msg: string }[]; version?: Version; gate?: Gate; dayList?: ListRank[]; dayListAt?: number }
 interface ModelInfo { month: string; train: [string, string]; val: [string, string]; threshold: number | null; standAside: boolean; valTrades: number; valR: number | null; valDays: number; createdAt: number; trees: number; parityWorst: number | null; rules: { firstSlot: number; lastSlot: number; cap: number; riskInr: number; minTurnoverRs?: number };
-  universe?: Version; gated?: boolean;
+  universe?: Version; gated?: boolean; listTop?: number | null;
   active?: { iteration: number | null; name: string; runId: string | null; runAt: string | null; dataTo: string | null } }
 interface Engine { state: string; message: string; feedUp: boolean; stocks: number; packets: number; live: boolean; lastClose?: { slot: number; decidedMs: number; feedMinutes: number; restFetched: number; at: number }; tokenAgeS?: number; parity?: string }
 interface Snap { engine?: Engine; now: number; date: string; state: State; levels?: Record<string, { at90: number; moveStop: number }>; record: string[]; model: ModelInfo | null; scaler: boolean; settings?: { riskInr: number; version?: Version; positionInr?: number };
@@ -50,10 +52,11 @@ const r4 = (x: number | null | undefined) => (x == null || !Number.isFinite(x) ?
 const btn = 'rounded-lg border px-3 py-1.5 text-xs font-bold disabled:opacity-40';
 const lakh = (x: number) => `₹${(x / 100_000).toLocaleString('en-IN', { maximumFractionDigits: 2 })} lakh`;
 const crore = (x: number) => `₹${Math.round(x / 1e7).toLocaleString('en-IN')} cr`;
-const VERSION_LABEL: Record<Version, string> = { narrow: 'Iteration 10 · narrow', wide: 'Iteration 15 · wide' };
+const VERSION_LABEL: Record<Version, string> = { narrow: 'Iteration 10 · narrow', wide: 'Iteration 15 · wide', w: 'Iteration 26 · TP2' };
 const VERSION_DESC: Record<Version, string> = {
   narrow: '₹250–340 stocks · first 2 a day · sized by risk',
   wide: '₹250–1000 stocks (no ETFs) · ₹100 crore+ a day · first 3 a day · market gate · sized by position',
+  w: '₹250–1000 stocks (no ETFs) · only the day\'s best 50 (ranked at 09:25 from daily facts and the open) · first 2 a day · target 2R · sized by risk',
 };
 
 export default function AlgoLivePage() {
@@ -178,7 +181,7 @@ export default function AlgoLivePage() {
   const risk = snap?.settings?.riskInr ?? 300;
   const [riskDraft, setRiskDraft] = useState('');
   const version: Version = snap?.settings?.version ?? 'narrow';
-  const wide = version === 'wide';
+  const wide = version === 'wide', tp2 = version === 'w';
   const position = snap?.settings?.positionInr ?? 150_000;
   const [posDraft, setPosDraft] = useState('');
   const listVersion: Version = st?.version ?? 'narrow';
@@ -248,7 +251,7 @@ export default function AlgoLivePage() {
       <div className="page-shell pt-6 space-y-4">
         <header className="border-b border-line pb-3">
           <h1 className="text-2xl font-black tracking-tighter">Algo Live</h1>
-          <p className="text-[9px] font-bold uppercase tracking-[0.2em] text-ink-3">F · short · 09:35–10:55 · first {model?.rules.cap ?? (wide ? 3 : 2)} a day · stop and target ½ the usual daily range · {wide ? `${lakh(position)} positions · ₹100 cr+ a day · market gate` : `₹${risk} risk`} · out by 15:09</p>
+          <p className="text-[9px] font-bold uppercase tracking-[0.2em] text-ink-3">F · short · 09:35–10:55 · first {model?.rules.cap ?? (wide ? 3 : 2)} a day · {tp2 ? 'the day\'s best 50 · stop ½ the usual daily range, target 1× (2R)' : 'stop and target ½ the usual daily range'} · {wide ? `${lakh(position)} positions · ₹100 cr+ a day · market gate` : `₹${risk} risk`} · out by 15:09</p>
         </header>
         {err && <p className="rounded-lg border border-data-red/50 bg-data-red/10 px-3 py-2 text-xs text-data-red-text">{err}</p>}
         {!token && <p className="text-xs text-brand-accent">Log in on the Dhan login tab first: this page needs your Dhan token.</p>}
@@ -256,8 +259,8 @@ export default function AlgoLivePage() {
         {snap && (
           <>
             <Card title="Which iteration" sub="Each has its own model, made at the start of the month. Switch only before the day's first trade: the page disarms and the day list must be made again.">
-              <div className="grid gap-2 sm:grid-cols-2">
-                {(['narrow', 'wide'] as Version[]).map((v) => {
+              <div className="grid gap-2 sm:grid-cols-3">
+                {(['narrow', 'wide', 'w'] as Version[]).map((v) => {
                   const line = snap.versions?.[v];
                   return (
                     <button key={v} disabled={!!busy || v === version} onClick={() => switchTo(v)}
@@ -276,7 +279,7 @@ export default function AlgoLivePage() {
                 <div className="mb-2 rounded-lg border border-data-green/40 bg-data-green/10 px-3 py-2">
                   <p className="text-sm"><b>Active iteration: {model.active.iteration ?? '?'}</b> · {model.active.name}</p>
                   <p className="mt-0.5 text-[11px] text-ink-2">
-                    Trained on the data of the {wide ? 'Algo Lab' : 'backtest'} run of {model.active.runAt ?? 'an unknown date'}{model.active.dataTo ? ` (data to ${new Date(`${model.active.dataTo}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })})` : ''}.{' '}
+                    Trained on the data of the {wide ? 'Algo Lab' : tp2 ? 'Algo Lab iteration 26' : 'backtest'} run of {model.active.runAt ?? 'an unknown date'}{model.active.dataTo ? ` (data to ${new Date(`${model.active.dataTo}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })})` : ''}.{' '}
                     {model.active.runId && <a className="underline" href={`/algo?run=${encodeURIComponent(model.active.runId)}`}>See it in Algo Lab</a>}
                   </p>
                 </div>
@@ -286,7 +289,7 @@ export default function AlgoLivePage() {
                   {model.standAside ? <b className="text-brand-accent">Standing aside this month: no bar made money on the 3 months before.</b>
                     : <>Bar <b className="font-mono">{r4(model.threshold)}</b> predicted (a stock must be above it) · on the 3 months before: {model.valTrades} trades in {model.valDays} days, <b className="font-mono">{rr(model.valR)}</b> a trade.</>}
                   {model.month > today.date.slice(0, 7) && <b className="block text-data-green">Ready for {mon(model.month)}: it starts trading on that month&apos;s first session.</b>}
-                  {model.month < today.date.slice(0, 7) && <b className="block text-data-red-text">This model is for {mon(model.month)}: {wide ? 'run Algo Lab (it builds the dataset)' : 're-run the backtest on My Setups'}, then press Make this month&apos;s model below.</b>}
+                  {model.month < today.date.slice(0, 7) && <b className="block text-data-red-text">This model is for {mon(model.month)}: {wide ? 'run Algo Lab (it builds the dataset)' : tp2 ? 'run Algo Lab iteration 26 (it builds the dataset)' : 're-run the backtest on My Setups'}, then press Make this month&apos;s model below.</b>}
                 </p>
               )}
               <div className="mt-2 rounded-lg border border-line px-3 py-2">
@@ -303,7 +306,9 @@ export default function AlgoLivePage() {
                   {following && <Loader2 className="h-4 w-4 animate-spin text-ink-3" />}
                 </div>
                 <p className="mt-1 text-[11px] text-ink-3">
-                  {wide
+                  {tp2
+                    ? <>Trains the chosen month&apos;s TP2 models (the trades and the day list) from Algo Lab iteration 26&apos;s latest dataset (press Run on iteration 26 first, once a month, outside 08:40–11:15; its dataset is kept 3 days). Takes 30–60 minutes on GitHub.</>
+                    : wide
                     ? <>Trains the chosen month&apos;s iteration 15 model from the latest Algo Lab dataset (press Run on Algo Lab first, once a month, outside 08:40–11:15; the dataset is kept 7 days). Takes 20–60 minutes on GitHub.</>
                     : <>Trains the chosen month&apos;s model from the latest finished backtest (press Re-run on My Setups first, once a month: after 15:30 on the month&apos;s last day, so the whole month is in). Takes a few minutes on GitHub.</>}
                 </p>
@@ -336,7 +341,9 @@ export default function AlgoLivePage() {
               )}
             </Card>
 
-            <Card title="1 · Day list" sub={wide
+            <Card title="1 · Day list" sub={tp2
+              ? 'The stocks TP2 looks at: previous close ₹250–1000 (no ETFs) and 10-day average volume above 5 lakh shares (scaled to a ₹340 stock). At 09:25 they are ranked from their daily facts and today\'s open; only the best 50 may be traded. Make it between 08:30 and 09:10 (takes 5–15 minutes).'
+              : wide
               ? 'The stocks iteration 15 looked at: previous close ₹250–1000 (no ETFs) and 10-day average volume above 5 lakh shares (scaled to a ₹340 stock). All are scored; only those trading ₹100 crore+ a day can be traded. Make it between 08:30 and 09:10 (takes 5–15 minutes).'
               : 'The stocks the backtest looked at: previous close ₹250–340 and 10-day average volume above 5 lakh shares. Make it any time before 09:15 (takes a minute or two).'} right={<button className={btn} disabled={!token || !!busy} onClick={makeList}>{busy === 'list' ? 'Working…' : st?.list.length ? 'Make it again' : 'Make the day list'}</button>}>
               {progress && <p className="flex items-center gap-2 text-xs text-ink-3"><Loader2 className="h-4 w-4 animate-spin" />{progress}</p>}
@@ -345,6 +352,11 @@ export default function AlgoLivePage() {
                 st.gate && st.gate.move !== null
                   ? <p className={`text-xs ${st.gate.hot ? 'font-bold text-brand-accent' : 'text-ink-2'}`}>Market gate: the market&apos;s 20-day move is {st.gate.move.toFixed(2)}% ({st.gate.stocks} stocks){st.gate.bar !== null ? `, the top third of its last ${st.gate.history} days starts at ${st.gate.bar.toFixed(2)}%` : ''}. {st.gate.hot ? 'HOT: no trades today.' : 'Not hot: trading as usual.'}</p>
                   : <p className="text-xs font-bold text-brand-accent">Market gate unknown: no trades today. Make the list again once the wide model is in place.</p>
+              )}
+              {tp2 && !otherList && !!st?.listAt && (
+                st.dayList?.length
+                  ? <p className="text-xs text-ink-2">Ranked at {st.dayListAt ? clock(st.dayListAt) : '09:25'}: {st.dayList.filter((x) => x.rank !== null).length} stocks; the best {model?.listTop ?? 50} may trade: <span className="font-mono">{st.dayList.filter((x) => x.inList).sort((a, b) => a.rank! - b.rank!).map((x) => x.symbol).join(', ')}</span></p>
+                  : <p className="text-xs text-ink-3">The list is ranked at 09:25 (it needs today&apos;s open); until then nothing may trade.</p>
               )}
               {!!st?.list.length && (
                 <>
@@ -412,7 +424,7 @@ export default function AlgoLivePage() {
                     {tick.scored.filter((x, i) => x.above || i < 15 || tick.picked.includes(x.symbol)).map((x) => (
                       <tr key={x.symbol} className={`border-b border-line/60 font-mono ${tick.picked.includes(x.symbol) ? 'bg-data-green/10' : ''}`}>
                         <td className="px-2 py-1 font-sans font-bold"><a href={chartHref(x.symbol)} target="_blank" rel="noreferrer" title={`Open ${x.symbol} on Charts, with what Algo Live saw`} className="hover:text-brand-accent hover:underline">{x.symbol}</a></td>
-                        <td className={`px-2 py-1 text-right ${x.above ? 'font-bold text-data-green' : ''}`}>{x.pred === null ? x.note : r4(x.pred)}{x.thin ? <span className="block font-sans text-[10px] text-ink-3">{x.turnover ? crore(x.turnover) : ''} a day: too thin to trade</span> : null}</td>
+                        <td className={`px-2 py-1 text-right ${x.above ? 'font-bold text-data-green' : ''}`}>{x.pred === null ? x.note : r4(x.pred)}{x.thin ? <span className="block font-sans text-[10px] text-ink-3">{x.turnover ? crore(x.turnover) : ''} a day: too thin to trade</span> : null}{x.pred !== null && x.listRank !== undefined ? <span className="block font-sans text-[10px] text-ink-3">{x.note ?? (x.listRank ? `list #${x.listRank}` : '')}</span> : null}</td>
                         <td className="px-2 py-1 text-right">{x.price?.toFixed(2) ?? '–'}</td>
                         <td className="px-2 py-1 text-right">{x.adr?.toFixed(2) ?? '–'}</td>
                         <td className="px-2 py-1">{x.above ? <b className="text-data-green">clears</b> : ''}{tick.picked.includes(x.symbol) ? ' · PICKED' : ''}</td>

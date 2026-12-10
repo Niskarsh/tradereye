@@ -9,6 +9,8 @@ import { onTick, TICK } from '../study/mine';
 import { dailyBefore, factsAt, hasMinute } from './features';
 import { addRanks, modelKey, predictVector, vectorOf, versionOf, type LiveModel, type Version } from './model';
 import { avgVolOf, gateToday, ret20dOf, turnoverOf, type GateToday } from './wide';
+import { rankList, type DailyContext, type ListRank } from './dailyList';
+import { fetchResultsDays } from '../ml/iter17Data';
 import type { ScalerOrder, ScalerStatus } from './scaler';
 
 /**
@@ -25,7 +27,9 @@ import type { ScalerOrder, ScalerStatus } from './scaler';
  *
  * Which model it trades is the page's choice (Settings.version): 'narrow', iteration 10 (₹250-340, 2 a day, ₹300 risk), or
  * 'wide', iteration 15's pick (₹250-1000 without ETFs, only stocks trading ₹100 crore+ a day, 3 a day, the market gate,
- * a fixed position size). The day list is made for one of them and remembers which (DayState.version).
+ * a fixed position size), or 'w', iteration 26's TP2 (the wide day list, but only the day's best 50 of a list ranked from
+ * daily facts at the first close, 2 a day, target 2R, sized by risk). The day list is made for one of them and remembers
+ * which (DayState.version).
  */
 
 export const NIFTY = { securityId: '19', segment: 'IDX_I', instrument: 'INDEX' };
@@ -49,6 +53,8 @@ export interface Scored {
   symbol: string; pred: number | null; price?: number; adr?: number; above: boolean; note?: string;
   /** (wide model) average daily turnover (₹) and whether it is under the model's floor (scored, ranked, never traded) */
   turnover?: number; thin?: boolean;
+  /** (TP2) the stock's rank on the day's list (1 = best; only the best 50 may trade), null if it could not be ranked */
+  listRank?: number | null;
 }
 export interface OrderRec {
   /** the risk this order was sized for (₹) */
@@ -69,6 +75,8 @@ export interface DayState {
   version?: Version;
   /** (wide model) today's market gate, worked out when the day list is done */
   gate?: GateToday;
+  /** (TP2) the day's list, ranked once at the first close (today's open is in by then) and kept for the day */
+  dayList?: ListRank[]; dayListAt?: number;
 }
 
 const stateKey = (date: string) => `setups/live/${date}/state.json`;
@@ -96,7 +104,7 @@ export async function loadSettings(store: Store): Promise<Settings> {
   const r = Number(s?.riskInr), p = Number(s?.positionInr);
   return {
     riskInr: Number.isFinite(r) && r >= RISK_MIN && r <= RISK_MAX ? r : RISK_DEFAULT,
-    version: s?.version === 'wide' ? 'wide' : 'narrow',
+    version: s?.version === 'wide' || s?.version === 'w' ? s.version : 'narrow',
     positionInr: Number.isFinite(p) && p >= POSITION_MIN && p <= POSITION_MAX ? p : POSITION_DEFAULT,
   };
 }
@@ -129,7 +137,7 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
 
 /** the day list's screener per model: the narrow backtest's (lib/setups/universe.ts) or the wide dataset's (lib/ml/wide.ts) */
 export interface LiveUniverse { priceMin: number; priceMax: number; volMin: number; wide: boolean }
-export const universeOf = (v: Version): LiveUniverse => v === 'wide'
+export const universeOf = (v: Version): LiveUniverse => v === 'wide' || v === 'w'
   ? { priceMin: WIDE_PRICE_MIN, priceMax: WIDE_PRICE_MAX, volMin: WIDE_VOL_MIN, wide: true }
   : { priceMin: SCREENER.priceMin, priceMax: SCREENER.priceMax, volMin: SCREENER.avgVolMin, wide: false };
 
@@ -200,10 +208,38 @@ export function recordList(list: ListItem[]): string[] {
 
 const toBars = (c: Candles): Bar[] => c.t.map((t, i) => ({ t, o: c.o[i], h: c.h[i], l: c.l[i], c: c.c[i], v: c.v[i] }));
 
-export interface ScoreResult { scored: Scored[]; missing: string[]; facts: Map<string, Record<string, number>>; preps: Map<string, StockPrep> }
+export interface ScoreResult {
+  scored: Scored[]; missing: string[]; facts: Map<string, Record<string, number>>; preps: Map<string, StockPrep>;
+  /** (TP2) the day's list: as given, or ranked at this close if none was (the caller keeps it in the day's state) */
+  dayList?: ListRank[];
+}
+/** (TP2) what the day list needs besides the stocks' own candles: the Nifty 500's daily closes and the results calendar */
+export interface ListInput { ctx?: DailyContext | null; dayList?: ListRank[] }
+export const dailyContextKey = (date: string) => `setups/live/${date}/daily-context.json.gz`;
+
+/**
+ * (TP2) the day list's context, made with the day list: the Nifty 500's daily closes before today (as daily.bin's, from the
+ * same start as the stocks' candles) and NSE's results calendar around today (null if NSE refuses: then no stock counts as
+ * having results, and the page says so).
+ */
+export async function makeDailyContext(dhan: DhanClient, store: Store, date: string, fetchImpl: typeof fetch = fetch): Promise<DailyContext> {
+  const n = await dhan.daily({ ...NIFTY, from: DAILY_FROM, to: date });
+  const d = dailyBefore(n, date);
+  const byDate = new Map<string, number>();
+  d.t.forEach((t, i) => byDate.set(new Date(t * 1000 + IST).toISOString().slice(0, 10), d.c[i]));
+  const dates = [...byDate.keys()].sort();
+  let results: Record<string, string[]> | null = null;
+  try {
+    const r = await fetchResultsDays(addDays(date, -120), addDays(date, 3), fetchImpl);
+    results = Object.fromEntries([...r.entries()].map(([sym, days]) => [sym, [...days].sort()]));
+  } catch { results = null; }
+  const ctx: DailyContext = { dates, nifty: dates.map((x) => byDate.get(x) ?? null), results };
+  await putJson(store, dailyContextKey(date), ctx);
+  return ctx;
+}
 
 /** today's facts and the model's prediction for every stock on the list at slot k */
-export async function scoreAt(dhan: DhanClient, store: Store, model: LiveModel, date: string, list: ListItem[], k: number): Promise<ScoreResult> {
+export async function scoreAt(dhan: DhanClient, store: Store, model: LiveModel, date: string, list: ListItem[], k: number, li?: ListInput): Promise<ScoreResult> {
   const preps = new Map<string, StockPrep>();
   await pool(list, 8, async (it) => { const p = await getJson<StockPrep>(store, stockKey(date, it.symbol)); if (p) preps.set(it.symbol, p); });
   const gate = new Gate(260);
@@ -229,7 +265,14 @@ export async function scoreAt(dhan: DhanClient, store: Store, model: LiveModel, 
     if (niftyLate) nifty = await fetchToday(NIFTY);
     await load(late);
   }
-  return scoreFrom(model, date, list, k, preps, today, nifty, (p) => toSessions(p.history).filter((x) => x.date < date).slice(-20));
+  return scoreFrom(model, date, list, k, preps, today, nifty, (p) => toSessions(p.history).filter((x) => x.date < date).slice(-20), li);
+}
+
+/** (TP2) what scoreFrom needs for the day list: the day's list if it is ranked already, else the context to rank it */
+export async function listInputOf(store: Store, model: LiveModel, state: Pick<DayState, 'date' | 'dayList'>): Promise<ListInput | undefined> {
+  if (!model.list) return undefined;
+  if (state.dayList?.length) return { dayList: state.dayList };
+  return { ctx: (await getJson<DailyContext>(store, dailyContextKey(state.date))) ?? null };
 }
 
 /**
@@ -238,7 +281,7 @@ export async function scoreAt(dhan: DhanClient, store: Store, model: LiveModel, 
  * keeps them for the day: the same array every close, so gridDay keeps their part of the work between closes).
  */
 export function scoreFrom(model: LiveModel, date: string, list: ListItem[], k: number, preps: Map<string, StockPrep>, today: Map<string, Bar[]>, nifty: Bar[],
-  sessionsOf: (p: StockPrep) => Session[]): ScoreResult {
+  sessionsOf: (p: StockPrep) => Session[], li?: ListInput): ScoreResult {
   const want = list.map((x) => x.symbol).filter((s) => preps.has(s));
   const facts = new Map<string, Record<string, number>>();
   const missing: string[] = [];
@@ -270,8 +313,25 @@ export function scoreFrom(model: LiveModel, date: string, list: ListItem[], k: n
     return out;
   });
   for (const s of list.map((x) => x.symbol)) if (!facts.has(s)) scored.push({ symbol: s, pred: null, above: false, note: preps.has(s) ? 'no facts at this close' : 'not prepared' });
+  // (TP2) only the day's best 50 may trade: the list ranked at the first close (each stock's daily facts and today's open)
+  let dayList = li?.dayList;
+  if (model.list) {
+    if (!dayList?.length && li?.ctx) {
+      const stocks = list.map((x) => x.symbol).filter((s) => preps.has(s) && today.get(s)?.length)
+        .map((s) => ({ symbol: s, daily: preps.get(s)!.daily, open: today.get(s)![0].o }));
+      dayList = rankList(model, stocks, date, li.ctx);
+    }
+    const by = new Map((dayList ?? []).map((x) => [x.symbol, x]));
+    for (const x of scored) {
+      const r = by.get(x.symbol);
+      x.listRank = r?.rank ?? null;
+      if (r?.inList) continue;
+      if (x.above || x.pred !== null) x.note = !dayList?.length ? 'no day list (make the day list again)' : `not in the day's best ${model.list.top}${r?.rank ? ` (rank ${r.rank})` : ''}`;
+      x.above = false;
+    }
+  }
   scored.sort((a, b) => (b.pred ?? -9) - (a.pred ?? -9));
-  return { scored, missing, facts, preps };
+  return { scored, missing, facts, preps, ...(dayList ? { dayList } : {}) };
 }
 
 /** an order is still taking (or took) one of the day's places unless it was rejected or cancelled before it filled */

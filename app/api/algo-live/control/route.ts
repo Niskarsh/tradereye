@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 /**
  * { veto: symbol, on: boolean }, { armed: boolean }, and kept from day to day: { riskInr } (narrow model), { positionInr }
- * (wide model, rupees of stock a trade) and { version: 'narrow' | 'wide' } (which model Algo Live trades). Switching the
+ * (wide model, rupees of stock a trade) and { version: 'narrow' | 'wide' | 'w' } (which model Algo Live trades). Switching the
  * model disarms the page and is refused once a trade was sent today; the day list must then be made again.
  */
 export async function POST(req: Request) {
@@ -31,12 +31,12 @@ export async function POST(req: Request) {
     note(s, `wide model position set to ₹${p.toLocaleString('en-IN')} a trade (from the next order)`);
   }
   if (b.version !== undefined && b.version !== settings.version) {
-    if (b.version !== 'narrow' && b.version !== 'wide') return NextResponse.json({ error: 'BAD_VERSION', message: 'version must be narrow or wide' }, { status: 400 });
+    if (b.version !== 'narrow' && b.version !== 'wide' && b.version !== 'w') return NextResponse.json({ error: 'BAD_VERSION', message: 'version must be narrow, wide or w' }, { status: 400 });
     if (s.orders.some(counts)) return NextResponse.json({ error: 'TRADED', message: 'A trade was sent today: switch the model after today.' }, { status: 409 });
     settings = { ...settings, version: b.version };
     await saveSettings(liveStore, settings);
     s.armed = false;
-    note(s, `switched to ${b.version === 'wide' ? 'iteration 15 (wide: ₹250-1000, ₹100 crore+ a day, 3 a day, market gate)' : 'iteration 10 (narrow: ₹250-340, 2 a day)'}; disarmed. Make the day list again.`);
+    note(s, `switched to ${b.version === 'wide' ? 'iteration 15 (wide: ₹250-1000, ₹100 crore+ a day, 3 a day, market gate)' : b.version === 'w' ? 'iteration 26 (TP2: ₹250-1000, the day\'s best 50, 2 a day, 2R target)' : 'iteration 10 (narrow: ₹250-340, 2 a day)'}; disarmed. Make the day list again.`);
   }
   if (typeof b.veto === 'string' && b.veto) {
     const v = new Set(s.vetoes);

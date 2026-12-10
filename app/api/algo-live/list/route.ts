@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { errorResponse, guard } from '@/lib/live/guard';
-import { candidates, gateFor, istNow, loadModelOf, loadSettings, loadState, MARKET_MOVE_KEY, note, recordList, saveState, screen, universeOf } from '@/lib/algoLive/engine';
+import { candidates, gateFor, istNow, loadModelOf, loadSettings, loadState, makeDailyContext, MARKET_MOVE_KEY, note, recordList, saveState, screen, universeOf } from '@/lib/algoLive/engine';
 import { liveStore } from '@/lib/algoLive/store';
 import { getJson, putJson } from '@/lib/setups/store';
 
@@ -14,7 +14,8 @@ type Cand = { symbol: string; securityId: string };
  *   { phase: 'scan' }                 every NSE equity near the price range (one quote call per 1000 stocks)
  *   { phase: 'screen', from, n }      daily candles of candidates [from, from + n): those that pass the screener go on
  *                                     the list, and their history is saved for the day
- * The list is made for the model the page is switched to (narrow ₹250-340, or wide ₹250-1000 without ETFs) and remembers it.
+ * The list is made for the model the page is switched to (narrow ₹250-340, or wide ₹250-1000 without ETFs: the wide and
+ * TP2 models) and remembers it. When the TP2 list is done, what its ranking at the first close needs is saved.
  * When the wide list is done, today's market gate is worked out from it.
  */
 export async function POST(req: Request) {
@@ -31,8 +32,8 @@ export async function POST(req: Request) {
       const c = await candidates(g.dhan, g.clientId, undefined, u);
       await putJson(liveStore, key, c);
       const s = await loadState(liveStore, date);
-      s.list = []; s.prepared = []; s.candidates = c.length; s.listAt = undefined; s.version = version; s.gate = undefined;
-      note(s, `day list (${version === 'wide' ? 'iteration 15, wide' : 'iteration 10, narrow'}): ${c.length} equities near ₹${u.priceMin}-${u.priceMax}${u.wide ? ' (ETFs left out)' : ''}, checking their daily candles`);
+      s.list = []; s.prepared = []; s.candidates = c.length; s.listAt = undefined; s.version = version; s.gate = undefined; s.dayList = undefined; s.dayListAt = undefined;
+      note(s, `day list (${version === 'wide' ? 'iteration 15, wide' : version === 'w' ? 'iteration 26, TP2' : 'iteration 10, narrow'}): ${c.length} equities near ₹${u.priceMin}-${u.priceMax}${u.wide ? ' (ETFs left out)' : ''}, checking their daily candles`);
       await saveState(liveStore, s);
       return NextResponse.json({ candidates: c.length });
     }
@@ -51,6 +52,13 @@ export async function POST(req: Request) {
       if (done) {
         s.listAt = Date.now();
         note(s, `day list ready: ${s.list.length} stocks`);
+        if (version === 'w') {
+          // the TP2 list is ranked at the first close (it needs today's open); what that needs besides the stocks' own candles
+          try {
+            const ctx = await makeDailyContext(g.dhan, liveStore, date);
+            note(s, `TP2 day list: Nifty 500 daily closes to ${ctx.dates.at(-1) ?? '?'}; ${ctx.results ? `NSE results calendar: ${Object.keys(ctx.results).length} stocks with a meeting around today` : 'NSE\'s results calendar could not be read: no stock counts as reacting to results today'}. The list is ranked at 09:25 and the best 50 may trade.`);
+          } catch (e) { note(s, `TP2 day list: could not read the Nifty 500's daily candles (${(e as Error).message}): make the day list again, or nothing trades today`); }
+        }
         if (version === 'wide') {
           const model = await loadModelOf(liveStore, 'wide');
           if (model?.gate) {

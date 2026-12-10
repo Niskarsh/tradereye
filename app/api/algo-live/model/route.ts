@@ -4,14 +4,15 @@ import { DispatchError, dispatchWorkflow, latestWorkflowRun } from '@/lib/setups
 import { getChunk, putChunk } from '@/lib/book/s3';
 import { STATUS_KEY, getJson, type RunStatus } from '@/lib/setups/store';
 import { WIDE_STATUS_KEY } from '@/lib/ml/wideJob';
+import { I26_STATUS_KEY } from '@/lib/ml/iter26Meta';
 import { loadSettings } from '@/lib/algoLive/engine';
 import { liveStore } from '@/lib/algoLive/store';
 import { modelMonths } from '@/lib/algoLive/modelMonth';
 
 export const dynamic = 'force-dynamic';
 
-/** the GitHub workflows that train this month's Algo Live model: narrow (algo-live-model.yml) and wide (algo-live-model-wide.yml) */
-const WORKFLOW = { narrow: 'algo-live-model.yml', wide: 'algo-live-model-wide.yml' } as const;
+/** the GitHub workflows that train this month's Algo Live model: narrow (algo-live-model.yml), wide (algo-live-model-wide.yml) and TP2 (algo-live-model-w.yml) */
+const WORKFLOW = { narrow: 'algo-live-model.yml', wide: 'algo-live-model-wide.yml', w: 'algo-live-model-w.yml' } as const;
 
 const fail = (e: unknown) => NextResponse.json({ error: e instanceof DispatchError ? e.code : 'FAILED', message: (e as Error).message }, { status: 502 });
 
@@ -26,7 +27,7 @@ export async function GET(req: Request) {
 /**
  * POST { month?: "YYYY-MM" } -> starts the model workflow of the model the page is switched to, for this month (default) or
  * next month (only once this month's last session is over: lib/algoLive/modelMonth.ts), from the latest dataset still kept
- * (the backtest's for narrow, Algo Lab's for wide). Refused while a run is
+ * (the backtest's for narrow, Algo Lab's for wide, Algo Lab iteration 26's for TP2). Refused while a run is
  * already queued or running, or while the dataset it needs is still being built.
  */
 export async function POST(req: Request) {
@@ -43,6 +44,10 @@ export async function POST(req: Request) {
       // the wide model learns from the newest Algo Lab dataset: the model jobs may still run, the dataset must be done
       const lab = await getJson<RunStatus>({ get: getChunk, put: putChunk }, WIDE_STATUS_KEY).catch(() => undefined);
       if (lab && lab.state !== 'done' && lab.state !== 'failed' && !/^Training the models/.test(lab.phase ?? '')) return NextResponse.json({ error: 'LAB_RUNNING', message: 'Algo Lab is still building its dataset: make the model once that is done.' }, { status: 409 });
+    } else if (version === 'w') {
+      // the TP2 model learns from the newest Algo Lab iteration 26 dataset: it must be built
+      const lab = await getJson<RunStatus>({ get: getChunk, put: putChunk }, I26_STATUS_KEY).catch(() => undefined);
+      if (lab && lab.state !== 'done' && lab.state !== 'failed' && !/dataset done/i.test(lab.phase ?? '')) return NextResponse.json({ error: 'LAB_RUNNING', message: 'Algo Lab iteration 26 is still building its dataset: make the model once that is done.' }, { status: 409 });
     } else {
       // the model learns from the newest finished backtest: one still running would leave it the older dataset
       const bt = await getJson<RunStatus>({ get: getChunk, put: putChunk }, STATUS_KEY).catch(() => undefined);
@@ -50,7 +55,7 @@ export async function POST(req: Request) {
     }
     const last = await latestWorkflowRun(WORKFLOW[version]);
     if (last && last.status !== 'completed') return NextResponse.json({ error: 'BUSY', message: 'A model run is already going: wait for it to finish.', run: last }, { status: 409 });
-    await dispatchWorkflow(WORKFLOW[version], { month }, version === 'wide' ? 'the Algo Live model (wide) workflow' : 'the Algo Live model workflow');
+    await dispatchWorkflow(WORKFLOW[version], { month }, version === 'wide' ? 'the Algo Live model (wide) workflow' : version === 'w' ? 'the Algo Live model (TP2) workflow' : 'the Algo Live model workflow');
     return NextResponse.json({ ok: true, startedAt: Date.now(), month });
   } catch (e) { return fail(e); }
 }
