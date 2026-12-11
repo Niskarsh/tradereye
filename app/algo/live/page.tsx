@@ -279,7 +279,7 @@ export default function AlgoLivePage() {
                 <div className="mb-2 rounded-lg border border-data-green/40 bg-data-green/10 px-3 py-2">
                   <p className="text-sm"><b>Active iteration: {model.active.iteration ?? '?'}</b> · {model.active.name}</p>
                   <p className="mt-0.5 text-[11px] text-ink-2">
-                    Trained on the data of the {wide ? 'Algo Lab' : tp2 ? 'Algo Lab iteration 26' : 'backtest'} run of {model.active.runAt ?? 'an unknown date'}{model.active.dataTo ? ` (data to ${new Date(`${model.active.dataTo}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })})` : ''}.{' '}
+                    Trained on the data of the {wide ? 'Algo Lab' : 'backtest'} run of {model.active.runAt ?? 'an unknown date'}{model.active.dataTo ? ` (data to ${new Date(`${model.active.dataTo}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })})` : ''}.{' '}
                     {model.active.runId && <a className="underline" href={`/algo?run=${encodeURIComponent(model.active.runId)}`}>See it in Algo Lab</a>}
                   </p>
                 </div>
@@ -289,7 +289,7 @@ export default function AlgoLivePage() {
                   {model.standAside ? <b className="text-brand-accent">Standing aside this month: no bar made money on the 3 months before.</b>
                     : <>Bar <b className="font-mono">{r4(model.threshold)}</b> predicted (a stock must be above it) · on the 3 months before: {model.valTrades} trades in {model.valDays} days, <b className="font-mono">{rr(model.valR)}</b> a trade.</>}
                   {model.month > today.date.slice(0, 7) && <b className="block text-data-green">Ready for {mon(model.month)}: it starts trading on that month&apos;s first session.</b>}
-                  {model.month < today.date.slice(0, 7) && <b className="block text-data-red-text">This model is for {mon(model.month)}: {wide ? 'run Algo Lab (it builds the dataset)' : tp2 ? 'run Algo Lab iteration 26 (it builds the dataset)' : 're-run the backtest on My Setups'}, then press Make this month&apos;s model below.</b>}
+                  {model.month < today.date.slice(0, 7) && <b className="block text-data-red-text">This model is for {mon(model.month)}: {wide ? 'run Algo Lab (it builds the dataset)' : 're-run the backtest on My Setups'}, then press Make this month&apos;s model below.</b>}
                 </p>
               )}
               <div className="mt-2 rounded-lg border border-line px-3 py-2">
@@ -307,7 +307,7 @@ export default function AlgoLivePage() {
                 </div>
                 <p className="mt-1 text-[11px] text-ink-3">
                   {tp2
-                    ? <>Trains the chosen month&apos;s TP2 models (the trades and the day list) from Algo Lab iteration 26&apos;s latest dataset (press Run on iteration 26 first, once a month, outside 08:40–11:15; its dataset is kept 3 days). Takes 30–60 minutes on GitHub.</>
+                    ? <>Trains the chosen month&apos;s TP2 models (the trades and the day list) from the latest backtest&apos;s TP2 dataset (press Re-run on My Setups first, once a month: after 15:30 on the month&apos;s last day, so the whole month is in; the backtest now builds TP2&apos;s dataset too, about an hour more, kept 7 days). Takes 30–60 minutes on GitHub.</>
                     : wide
                     ? <>Trains the chosen month&apos;s iteration 15 model from the latest Algo Lab dataset (press Run on Algo Lab first, once a month, outside 08:40–11:15; the dataset is kept 7 days). Takes 20–60 minutes on GitHub.</>
                     : <>Trains the chosen month&apos;s model from the latest finished backtest (press Re-run on My Setups first, once a month: after 15:30 on the month&apos;s last day, so the whole month is in). Takes a few minutes on GitHub.</>}

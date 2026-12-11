@@ -59,3 +59,15 @@ test('day list: ranked best first, the best `top` in, a stock without its open l
   assert.equal(ranked.filter((x) => x.inList).length, 2);
   for (let i = 1; i < ranked.length; i++) assert.ok(ranked[i - 1].score! >= ranked[i].score!);
 });
+
+test('TP2 model: its dataset comes from the backtest run (My Setups → Re-run), as iteration 10\'s', () => {
+  const bt = readFileSync('.github/workflows/setups-backtest.yml', 'utf8');
+  for (const s of ['tp2-daily:', 'tp2-dataset:', 'RUN_ID: ${{ inputs.run_id }}-tp2', 'STATUS: tp2', 'name: daily-tp2', 'name: grid-tp2', 'needs: [backtest, models, tp2-dataset]'])
+    assert.ok(bt.includes(s), s);
+  assert.ok(readFileSync('app/api/setups/run/route.ts', 'utf8').includes('pendingKey(`${runId}${TP2_RUN_SUFFIX}`)'), 'the Re-run leaves the TP2 jobs their token copy');
+  assert.ok(readFileSync('scripts/ml-iter18-grid.ts', 'utf8').includes('targets26: ITER26 || TP2'));
+  const wf = readFileSync('.github/workflows/algo-live-model-w.yml', 'utf8');
+  assert.ok(wf.indexOf('setups-backtest.yml/runs') < wf.indexOf('algo-lab-26.yml/runs'), 'the backtest\'s dataset first');
+  assert.ok(wf.includes('name: ${{ steps.src.outputs.grid }}') && wf.includes('name: ${{ steps.src.outputs.daily }}'));
+  assert.ok(!readFileSync('app/api/algo-live/model/route.ts', 'utf8').includes("} else if (version === 'w')"), 'TP2 waits for the backtest like iteration 10');
+});

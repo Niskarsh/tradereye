@@ -84,8 +84,73 @@ jobs:
           path: ml-data/ml*.json
           retention-days: 1
 
+  # Algo Live's TP2 model learns from its own dataset, built here so the monthly Re-run makes it (lib/setups/tp2Data.ts):
+  # the daily candles (through the S3 copy), then the ₹250-1000 dataset with the 2R column, as Algo Lab iteration 26 built
+  # them. After the backtest job (they share its Dhan token through their own copy), alongside the models (no Dhan there).
+  tp2-daily:
+    needs: backtest
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: TP2 data — daily candles since 2015
+        run: npx --yes tsx@4 scripts/ml-swing-data.ts
+        env:
+          RUN_ID: ${{ inputs.run_id }}-tp2
+          STATUS: tp2
+          HANDOFF_BANDS: wide
+          DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_S3_BUCKET_NAME: ${{ secrets.S3_BUCKET }}
+          ML_DIR: ml-data
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daily-tp2
+          path: ml-data/daily.*
+          retention-days: 7
+          compression-level: 1
+
+  tp2-dataset:
+    needs: tp2-daily
+    if: ${{ !cancelled() }}  # the daily job hands the token over first
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: TP2 data — the ₹250-1000 dataset with the 2R column
+        run: npx --yes tsx@4 scripts/ml-iter18-grid.ts
+        env:
+          RUN_ID: ${{ inputs.run_id }}-tp2
+          BAND: wide
+          STATUS: tp2
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_S3_BUCKET_NAME: ${{ secrets.S3_BUCKET }}
+          NODE_OPTIONS: --max-old-space-size=9216
+          ML_DIR: ml-data
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grid-tp2
+          path: ml-data/grid.*
+          retention-days: 7
+          compression-level: 1
+
   finish:
-    needs: [backtest, models]
+    needs: [backtest, models, tp2-dataset]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 60

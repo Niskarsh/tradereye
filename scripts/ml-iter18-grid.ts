@@ -23,6 +23,7 @@ import { I23_STATUS_KEY } from '../lib/ml/iter23Meta';
 import { I24_STATUS_KEY } from '../lib/ml/iter24Meta';
 import { I25_STATUS_KEY } from '../lib/ml/iter25Meta';
 import { I26_STATUS_KEY } from '../lib/ml/iter26Meta';
+import { TP2_DATA_STATUS_KEY } from '../lib/setups/tp2Data';
 
 /** STATUS=iter19 / iter20 / iter21: the same datasets built for that iteration's intraday part (its progress shows on its card).
  *  iter21 writes entry.bin (the entry moved up) instead of steps.bin, and with BAND=narrow takes the Run button's token itself
@@ -38,7 +39,9 @@ const ITER24 = process.env.STATUS === 'iter24';
 const ITER25 = process.env.STATUS === 'iter25';
 /** iter26: iter24's dataset plus F's short with a 2R and a 3R target (token handed over by the daily data job, HANDOFF_BANDS=wide) */
 const ITER26 = process.env.STATUS === 'iter26';
-const STATUS_KEY = process.env.STATUS === 'iter19' ? I19_STATUS_KEY : process.env.STATUS === 'iter20' ? I20_STATUS_KEY : ITER21 ? I21_STATUS_KEY : ITER22 ? I22_STATUS_KEY : ITER23 ? I23_STATUS_KEY : ITER24 ? I24_STATUS_KEY : ITER25 ? I25_STATUS_KEY : ITER26 ? I26_STATUS_KEY : I18_STATUS_KEY;
+/** tp2: the same dataset as iter26, built by the backtest run for Algo Live's TP2 model (lib/setups/tp2Data.ts) */
+const TP2 = process.env.STATUS === 'tp2';
+const STATUS_KEY = process.env.STATUS === 'iter19' ? I19_STATUS_KEY : process.env.STATUS === 'iter20' ? I20_STATUS_KEY : ITER21 ? I21_STATUS_KEY : ITER22 ? I22_STATUS_KEY : ITER23 ? I23_STATUS_KEY : ITER24 ? I24_STATUS_KEY : ITER25 ? I25_STATUS_KEY : ITER26 ? I26_STATUS_KEY : TP2 ? TP2_DATA_STATUS_KEY : I18_STATUS_KEY;
 
 const store = { get: getChunk, put: putChunk };
 const BANDS = ['narrow', 'wide'] as const;
@@ -81,7 +84,7 @@ async function main() {
   const startedAt = prev?.runId === runId ? prev.startedAt : Date.now();
   const r = await runIter18Grid(runId, startedAt, {
     store, dhan: new DhanClient({ token }), fetchText, gridDir: process.env.ML_DIR ?? 'ml-data', minGapMs: 500, wide: band === 'wide', statusKey: STATUS_KEY,
-    override: process.env.OVERRIDE === 'true', log: (m) => console.log(m), entries: ITER21, plain: ITER22 || ITER24, targets26: ITER26, moves: ITER23, moves25: ITER25,
+    override: process.env.OVERRIDE === 'true', log: (m) => console.log(m), entries: ITER21, plain: ITER22 || ITER24, targets26: ITER26 || TP2, moves: ITER23, moves25: ITER25,
   });
   console.log(`done (${band}): ${r.rows} rows, ${r.stocks} stocks, ${r.stockDays} stock-days, ${r.looks} looks`);
 }
