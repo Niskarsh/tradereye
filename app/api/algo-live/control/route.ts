@@ -2,18 +2,19 @@ import { NextResponse } from 'next/server';
 import { ownerGuard } from '@/lib/live/guard';
 import { counts, istNow, loadSettings, loadState, note, POSITION_MAX, POSITION_MIN, RISK_MAX, RISK_MIN, saveSettings, saveState } from '@/lib/algoLive/engine';
 import { liveStore } from '@/lib/algoLive/store';
+import { TP2_CAPS, type Tp2Cap } from '@/lib/algoLive/model';
 
 export const dynamic = 'force-dynamic';
 
 /**
  * { veto: symbol, on: boolean }, { armed: boolean }, and kept from day to day: { riskInr } (narrow model), { positionInr }
- * (wide model, rupees of stock a trade) and { version: 'narrow' | 'wide' | 'w' } (which model Algo Live trades). Switching the
+ * (wide model, rupees of stock a trade) and { version: 'narrow' | 'wide' | 'w' } (which model Algo Live trades), { tp2Cap: 2 | 4 } (TP2's trades a day). Switching the
  * model disarms the page and is refused once a trade was sent today; the day list must then be made again.
  */
 export async function POST(req: Request) {
   const g = ownerGuard(req);
   if (!g.ok) return g.res;
-  const b = (await req.json().catch(() => ({}))) as { veto?: string; on?: boolean; armed?: boolean; riskInr?: number; positionInr?: number; version?: string };
+  const b = (await req.json().catch(() => ({}))) as { veto?: string; on?: boolean; armed?: boolean; riskInr?: number; positionInr?: number; version?: string; tp2Cap?: number };
   const s = await loadState(liveStore, istNow().date);
   let settings = await loadSettings(liveStore);
   if (b.riskInr !== undefined) {
@@ -36,9 +37,17 @@ export async function POST(req: Request) {
     settings = { ...settings, version: b.version };
     await saveSettings(liveStore, settings);
     s.armed = false;
-    note(s, `switched to ${b.version === 'wide' ? 'iteration 15 (wide: ₹250-1000, ₹100 crore+ a day, 3 a day, market gate)' : b.version === 'w' ? 'iteration 26 (TP2: ₹250-1000, the day\'s best 50, 2 a day, 2R target)' : 'iteration 10 (narrow: ₹250-340, 2 a day)'}; disarmed. Make the day list again.`);
+    note(s, `switched to ${b.version === 'wide' ? 'iteration 15 (wide: ₹250-1000, ₹100 crore+ a day, 3 a day, market gate)' : b.version === 'w' ? `iteration 26 (TP2: ₹250-1000, the day's best 50, ${settings.tp2Cap} a day, 2R target)` : 'iteration 10 (narrow: ₹250-340, 2 a day)'}; disarmed. Make the day list again.`);
   }
-  if (typeof b.veto === 'string' && b.veto) {
+  if (b.tp2Cap !== undefined && Number(b.tp2Cap) !== settings.tp2Cap) {
+    const c = Number(b.tp2Cap);
+    if (!(TP2_CAPS as readonly number[]).includes(c)) return NextResponse.json({ error: 'BAD_CAP', message: `TP2 trades ${TP2_CAPS.join(' or ')} a day.` }, { status: 400 });
+    if (s.orders.some(counts)) return NextResponse.json({ error: 'TRADED', message: 'A trade was sent today: switch TP2\'s trades a day after today.' }, { status: 409 });
+    settings = { ...settings, tp2Cap: c as Tp2Cap };
+    await saveSettings(liveStore, settings);
+    note(s, `TP2 set to ${c} trades a day (${c === 4 ? 'iteration 28' : 'iteration 26'}; its bar for ${c} a day)`);
+  }
+    if (typeof b.veto === 'string' && b.veto) {
     const v = new Set(s.vetoes);
     if (b.on) v.add(b.veto); else v.delete(b.veto);
     s.vetoes = [...v].sort();
@@ -46,5 +55,5 @@ export async function POST(req: Request) {
   }
   if (typeof b.armed === 'boolean') { s.armed = b.armed; note(s, b.armed ? 'ARMED: picks are sent to Dhan' : 'disarmed: picks are only shown'); }
   await saveState(liveStore, s);
-  return NextResponse.json({ vetoes: s.vetoes, armed: s.armed, riskInr: settings.riskInr, positionInr: settings.positionInr, version: settings.version });
+  return NextResponse.json({ vetoes: s.vetoes, armed: s.armed, riskInr: settings.riskInr, positionInr: settings.positionInr, version: settings.version, tp2Cap: settings.tp2Cap });
 }

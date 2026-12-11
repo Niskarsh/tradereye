@@ -153,6 +153,14 @@ the page's risk. Algo Lab iterations 24 (the list), 26 (the 2R target) and its 1
   state (`dayList`); a stock outside the best 50 is scored but never picked ("not in the day's best 50 (rank N)").
 - Everything else (closes, orders, protection, 15:08 square-off) is as iteration 10.
 
+### 2 or 4 a day (TP2)
+The TP2 model carries a bar for 2 a day (iteration 26) and one for 4 a day (iteration 28), chosen on the same 3 months with
+each cap; the trees are the same. The page's **TP2 trades a day** switch (under the model switch) picks one
+(`Settings.tp2Cap`, default 2; `applyCap` / `tradedModel` everywhere the model is traded: the live engine, the page's own
+closes, the state shown). It cannot be switched once a trade was sent that day. 4 a day needs trading-scaler's
+`BOT_MAX_PER_DAY=4` (Ping warns when it is lower) and capital for 4 positions open together. A TP2 model made before this
+has no bars per cap: make it again to switch to 4.
+
 ### Each month (TP2) — the same routine as iteration 10
 1. **My Setups → Re-run** (after 15:30 on the month's last day). Besides the backtest it now builds TP2's dataset
    (`tp2-daily` and `tp2-dataset` jobs in `setups-backtest.yml`: the daily candles through the S3 copy and the ₹250–1000

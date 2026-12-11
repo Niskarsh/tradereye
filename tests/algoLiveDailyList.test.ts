@@ -71,3 +71,22 @@ test('TP2 model: its dataset comes from the backtest run (My Setups → Re-run),
   assert.ok(wf.includes('name: ${{ steps.src.outputs.grid }}') && wf.includes('name: ${{ steps.src.outputs.daily }}'));
   assert.ok(!readFileSync('app/api/algo-live/model/route.ts', 'utf8').includes("} else if (version === 'w')"), 'TP2 waits for the backtest like iteration 10');
 });
+
+test('TP2 2 or 4 a day: the same trees, each cap its own bar; other models untouched', async () => {
+  const { applyCap } = await import('../lib/algoLive/model');
+  const { tradedModel } = await import('../lib/algoLive/engine');
+  const m = { rules: { cap: 2, firstSlot: 20, lastSlot: 100, stopAdr: 0.5, targetAdr: 1, exitSlot: 354, riskInr: 300 }, threshold: 0.06, standAside: false, valTrades: 116, valR: 0.09,
+    caps: { '2': { threshold: 0.06, standAside: false, valTrades: 116, valR: 0.09 }, '4': { threshold: 0.04, standAside: false, valTrades: 210, valR: 0.08 } } } as unknown as LiveModel;
+  const four = applyCap(m, 4);
+  assert.equal(four.rules.cap, 4); assert.equal(four.threshold, 0.04); assert.equal(four.valTrades, 210);
+  assert.equal(m.rules.cap, 2, 'the model itself is not changed');
+  assert.equal(applyCap(m, 3), m, 'no bar for that cap: as it is');
+  const old = { ...m, caps: undefined } as LiveModel;
+  assert.equal(applyCap(old, 4), old, 'a TP2 model made before: as it is (2 a day)');
+  assert.equal(tradedModel(m, { version: 'w', tp2Cap: 4 })!.rules.cap, 4);
+  assert.equal(tradedModel(m, { version: 'narrow', tp2Cap: 4 }), m, 'narrow and wide never take the TP2 switch');
+  const ctl = readFileSync('app/api/algo-live/control/route.ts', 'utf8');
+  assert.ok(ctl.includes("switch TP2\\'s trades a day after today"), 'not once a trade was sent today');
+  for (const f of ['lib/algoLive/runner.ts', 'app/api/algo-live/tick/route.ts', 'app/api/algo-live/state/route.ts'])
+    assert.ok(readFileSync(f, 'utf8').includes('tradedModel('), `${f} trades the switched cap`);
+});

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { ownerGuard } from '@/lib/live/guard';
-import { istNow, loadModelOf, loadSettings, loadState, recordList } from '@/lib/algoLive/engine';
+import { istNow, loadModelOf, loadSettings, loadState, recordList, tradedModel } from '@/lib/algoLive/engine';
 import { liveStore } from '@/lib/algoLive/store';
 import { activeOf } from '@/lib/algoLive/active';
 import { protectLevels } from '@/lib/algoLive/levels';
@@ -20,7 +20,7 @@ export async function GET(req: Request) {
   let state, model, settings, narrow, wide, w;
   try {
     [state, settings, narrow, wide, w] = await Promise.all([loadState(liveStore, date), loadSettings(liveStore), loadModelOf(liveStore, 'narrow', fresh), loadModelOf(liveStore, 'wide', fresh), loadModelOf(liveStore, 'w', fresh)]);
-    model = settings.version === 'wide' ? wide : settings.version === 'w' ? w : narrow;
+    model = tradedModel(settings.version === 'wide' ? wide : settings.version === 'w' ? w : narrow, settings);
   }
   catch (e) { return NextResponse.json({ error: 'S3', message: `Could not read Algo Live's files in S3: ${(e as Error).message}` }, { status: 502 }); }
   const m = model ? (({ models, parity, gate, list, ...rest }) => ({ ...rest, trees: models.reduce((a, x) => a + x.trees.length, 0), parityWorst: parity?.worst ?? null, active: activeOf(rest), gated: !!gate, listTop: list?.top ?? null }))(model) : null;

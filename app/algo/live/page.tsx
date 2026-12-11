@@ -32,10 +32,10 @@ interface ListRank { symbol: string; score: number | null; rank: number | null; 
 interface Gate { move: number | null; bar: number | null; hot: boolean; history: number; stocks: number }
 interface State { date: string; list: Item[]; listAt?: number; candidates?: number; vetoes: string[]; armed: boolean; ticks: Record<string, Tick>; orders: Order[]; log: { at: number; msg: string }[]; version?: Version; gate?: Gate; dayList?: ListRank[]; dayListAt?: number }
 interface ModelInfo { month: string; train: [string, string]; val: [string, string]; threshold: number | null; standAside: boolean; valTrades: number; valR: number | null; valDays: number; createdAt: number; trees: number; parityWorst: number | null; rules: { firstSlot: number; lastSlot: number; cap: number; riskInr: number; minTurnoverRs?: number };
-  universe?: Version; gated?: boolean; listTop?: number | null;
+  universe?: Version; gated?: boolean; listTop?: number | null; caps?: Record<string, { threshold: number | null; standAside: boolean; valTrades: number; valR: number | null }>;
   active?: { iteration: number | null; name: string; runId: string | null; runAt: string | null; dataTo: string | null } }
 interface Engine { state: string; message: string; feedUp: boolean; stocks: number; packets: number; live: boolean; lastClose?: { slot: number; decidedMs: number; feedMinutes: number; restFetched: number; at: number }; tokenAgeS?: number; parity?: string }
-interface Snap { engine?: Engine; now: number; date: string; state: State; levels?: Record<string, { at90: number; moveStop: number }>; record: string[]; model: ModelInfo | null; scaler: boolean; settings?: { riskInr: number; version?: Version; positionInr?: number };
+interface Snap { engine?: Engine; now: number; date: string; state: State; levels?: Record<string, { at90: number; moveStop: number }>; record: string[]; model: ModelInfo | null; scaler: boolean; settings?: { riskInr: number; version?: Version; positionInr?: number; tp2Cap?: number };
   versions?: Record<Version, { month: string; iteration: number | null; name: string; standAside: boolean; threshold: number | null; valTrades: number; valR: number | null } | null> }
 interface ModelRun { id: number; status: string; conclusion: string | null; createdAt: number; updatedAt: number; url: string }
 interface Pos { symbol: string; netQty: number; realized: number; unrealized: number }
@@ -57,7 +57,7 @@ const VERSION_LABEL: Record<Version, string> = { narrow: 'Iteration 10 · narrow
 const VERSION_DESC: Record<Version, string> = {
   narrow: '₹250–340 stocks · first 2 a day · sized by risk',
   wide: '₹250–1000 stocks (no ETFs) · ₹100 crore+ a day · first 3 a day · market gate · sized by position',
-  w: '₹250–1000 stocks (no ETFs) · only the day\'s best 50 (ranked at 09:25 from daily facts and the open) · first 2 a day · target 2R · sized by risk',
+  w: '₹250–1000 stocks (no ETFs) · only the day\'s best 50 (ranked at 09:25 from daily facts and the open) · first 2 or 4 a day · target 2R · sized by risk',
 };
 
 export default function AlgoLivePage() {
@@ -189,6 +189,13 @@ export default function AlgoLivePage() {
   const listVersion: Version = st?.version ?? 'narrow';
   const otherList = !!st?.list.length && listVersion !== version;
   const control = async (b: Record<string, unknown>) => { try { await api('/api/algo-live/control', b); await refresh(); } catch (e) { setErr((e as Error).message); } };
+  const tp2Cap = snap?.settings?.tp2Cap ?? 2;
+  const switchCap = async (c: number) => {
+    if (c === tp2Cap) return;
+    if (!model?.caps?.[String(c)]) { setErr(`This month's TP2 model has no bar for ${c} a day: press Make the model (TP2) again first.`); return; }
+    const ok = window.confirm(`Switch TP2 to ${c} trades a day?\n\n${c === 4 ? 'Iteration 28: up to 4 trades a day (about twice the R a month in the backtest, deeper drops: 16R vs 11R). trading-scaler must allow 4 orders a day (BOT_MAX_PER_DAY=4), and 4 positions can be open at once: check your capital covers them.' : 'Iteration 26: up to 2 trades a day.'}\n\nThe bar changes to the one chosen for ${c} a day. It cannot be switched once a trade was sent today.`);
+    if (ok) await control({ tp2Cap: c });
+  };
   const switchTo = async (v: Version) => {
     if (v === version) return;
     const line = snap?.versions?.[v];
@@ -199,11 +206,11 @@ export default function AlgoLivePage() {
     setBusy(action); setErr('');
     try {
       const r = await api('/api/algo-live/scaler', { action });
-      if (action === 'ping') setScalerMsg(`trading-scaler is up (its clock ${clock(r.now)}, at most ${r.maxPerDay} orders a day${r.ip ? `, IP ${r.ip}` : ''})`);
+      if (action === 'ping') setScalerMsg(`trading-scaler is up (its clock ${clock(r.now)}, at most ${r.maxPerDay} orders a day${r.ip ? `, IP ${r.ip}` : ''})${(model?.rules.cap ?? 0) > r.maxPerDay ? ` · it allows fewer than the model's ${model!.rules.cap} a day: set BOT_MAX_PER_DAY=${model!.rules.cap} on the Trade Assistant machine` : ''}`);
       else { setPositions(r.status.positions); setScalerMsg(action === 'squareoff' ? `Square-off: ${r.squareOff?.done?.join(', ') || 'nothing open'}${r.squareOff?.errors?.length ? ` · ${r.squareOff.errors.join('; ')}` : ''}` : `Read at ${clock(Date.now())}`); }
       await refresh();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(''); }
-  }, [api, refresh]);
+  }, [api, refresh, model]);
 
   // an order's missing stop and / or target, at this order's levels (trading-scaler places it as a linked pair)
   const pushExits = async (o: Order, which: 'sl' | 'tp') => {
@@ -369,6 +376,21 @@ export default function AlgoLivePage() {
                   );
                 })}
               </div>
+              {tp2 && (
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-bold">TP2 trades a day:</span>
+                  {[2, 4].map((c) => {
+                    const cc = model?.caps?.[String(c)];
+                    return (
+                      <button key={c} disabled={!!busy || c === tp2Cap} onClick={() => switchCap(c)}
+                        className={`rounded-lg border-2 px-3 py-1.5 text-left disabled:cursor-default ${c === tp2Cap ? 'border-data-green bg-data-green/10' : 'border-line hover:border-line-strong'}`}>
+                        <b>{c} a day</b> <span className="text-ink-3">({c === 4 ? 'iteration 28' : 'iteration 26'}){cc ? ` · bar ${cc.standAside ? 'stand aside' : r4(cc.threshold)}, ${cc.valTrades} trades on the 3 months before at ${rr(cc.valR)}` : model ? ' · this month\'s model has no bar for it: make the model again' : ''}</span>
+                      </button>
+                    );
+                  })}
+                  <span className="text-ink-3">The same trees; each has its own bar. 4 a day needs trading-scaler&apos;s BOT_MAX_PER_DAY at 4.</span>
+                </div>
+              )}
             </Card>
 
             <Card title="The model" sub={model ? `Trades ${mon(model.month)} · learned from ${mon(model.train[0])}–${mon(model.train[1])} · bar set on ${mon(model.val[0])}–${mon(model.val[1])} · ${model.trees} trees · made ${new Date(model.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}` : 'No live model yet: press Make this month\'s model below.'}>

@@ -36,6 +36,7 @@ if __name__ == '__main__':
         m = json.load(open(os.path.join(d, 'live-model.json')))
         assert m['universe'] == 'w' and m['iteration'] == 26 and m['month'] == month
         assert m['rules']['cap'] == 2 and m['rules']['targetAdr'] == 1.0 and m['rules']['stopAdr'] == 0.5
+        assert set(m['caps']) == {'2', '4'} and m['caps']['2']['threshold'] == m['threshold'] and m['caps']['2']['valTrades'] == m['valTrades']
         L = m['list']
         assert L['top'] == 10 and L['features'][0] == 'adrPct' and L['features'][-1] == 'resultsToday' and 'gapU' in L['features']
         assert L['parity']['worst'] < 1e-6 and len(L['parity']['rows']) > 50

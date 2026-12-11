@@ -8,7 +8,7 @@ engine (lib/algoLive/model.ts, lib/algoLive/dailyList.ts), as Algo Lab's walk-fo
 TP2: iteration 10's setup on ₹250-1000 stocks (W), traded only on the day's best 50 of a list ranked before the open, with
 the target at 2R:
   * F: short only, entries 09:35-10:55 on 10-minute closes, stop ½ the usual daily range, target 1 usual daily range (2R),
-    first come first served, at most 2 a day, sized by risk (the page's ₹ a trade; tested at ₹300); out by 15:09 live;
+    first come first served, at most 2 a day (or 4: the page switches; iteration 28), sized by risk (the page's ₹ a trade; tested at ₹300); out by 15:09 live;
   * the list: before the open every stock on the day list is scored from its daily facts (yesterday's close and today's
     opening gap: scripts/ml_iter24.py daily_facts) by the list model, and only the best 50 may be traded;
   * the intraday models (5, averaged) learn F's own outcome (nbS) on the TRAIN_MONTHS before the 3 validation months, as
@@ -37,7 +37,8 @@ STRATEGY = 'tp2'
 ITERATION = 26
 STRATEGY_NAME = 'TP2: W on the day\'s best 50, 2R target'
 UNIVERSE = 'w'
-CAP = 2
+CAP = 2                    # the default; the page can switch TP2 to any of CAPS (iteration 28: 4 a day passed)
+CAPS = [2, 4]
 LIST_TOP = 50
 TARGET_ADR = 1.0           # 2R: the stop is ½ the usual daily range
 TARGET_COL = 'nbSx2'       # lib/ml/iter26Meta.ts I26_TARGET_COLS
@@ -97,8 +98,8 @@ def list_model(d, df, head, month):
 
 
 def main(d, month=None):
-    ml.MAX_PER_DAY = CAP
-    ml.MAX_PER_SIDE = CAP
+    ml.MAX_PER_DAY = max(CAPS)
+    ml.MAX_PER_SIDE = max(CAPS)
     head, df = ml.load(d)
     if TARGET_COL not in df.columns:
         raise SystemExit(f'the dataset has no {TARGET_COL}: it must be Algo Lab iteration 26\'s ("grid-i26")')
@@ -126,10 +127,18 @@ def main(d, month=None):
     vs = ens.predict(X[val])
     vl = np.full(len(vs), -np.inf)
     vl, vs = allowed(vpart, vl, vs, st)
-    thr, best_sum = ml.choose_bar(vpart, vl, vs, st)
-    ok = thr is not None and best_sum > 0
-    vtr = ml.pick_dir(vpart, vl, vs, thr, st) if ok else None
-    ml.log('bar', thr, 'made', best_sum, 'on', 0 if vtr is None else len(vtr), 'validation trades', 'TRADE' if ok else 'STAND ASIDE')
+    # the same trees, a bar for each cap (chosen on the 3 months before with that cap, as iteration 28 did)
+    caps = {}
+    for c in CAPS:
+        stc = {**st, 'cap': c}
+        t_c, s_c = ml.choose_bar(vpart, vl, vs, stc)
+        ok_c = t_c is not None and s_c > 0
+        tr_c = ml.pick_dir(vpart, vl, vs, t_c, stc) if ok_c else None
+        caps[str(c)] = {'threshold': None if not ok_c else float(t_c), 'standAside': not ok_c,
+                        'valTrades': 0 if tr_c is None else int(len(tr_c)), 'valR': None if tr_c is None or not len(tr_c) else round(float(tr_c['net'].mean()), 4)}
+        ml.log('cap', c, 'bar', t_c, 'made', s_c, 'on', caps[str(c)]['valTrades'], 'validation trades', 'TRADE' if ok_c else 'STAND ASIDE')
+    thr, ok = caps[str(CAP)]['threshold'], not caps[str(CAP)]['standAside']
+    vtr = ml.pick_dir(vpart, vl, vs, thr, {**st, 'cap': CAP}) if ok else None
     lst = list_model(d, df, head, month)
 
     models = [export_model(m) for m in ens.models]
@@ -146,7 +155,7 @@ def main(d, month=None):
     for j, r in enumerate(pick):
         worst = max(worst, abs(predict_exported(models, X[r, cols].astype(np.float64)) - float(sk[j])))
     ml.log('parity: exported trees vs sklearn, worst difference', worst)
-    print(f'::notice title=Python parity::exported trees vs sklearn on {len(pick)} rows: worst {worst}; list {lst["parity"]["worst"]}; bar {thr} ({"trade" if ok else "stand aside"})', flush=True)
+    print(f'::notice title=Python parity::exported trees vs sklearn on {len(pick)} rows: worst {worst}; list {lst["parity"]["worst"]}; bars ' + ', '.join(f'{c} a day {v["threshold"]} ({v["valTrades"]} trades)' for c, v in caps.items()), flush=True)
     if worst > 1e-4:
         raise SystemExit('the exported trees do not reproduce sklearn')
     out = {
@@ -161,6 +170,7 @@ def main(d, month=None):
         'valTrades': 0 if vtr is None else int(len(vtr)), 'valR': None if vtr is None or not len(vtr) else round(float(vtr['net'].mean()), 4),
         'valDays': int(vpart['day'].nunique()),
         'facts': facts, 'shares': ml.all_shares(gain, feats), 'factLabels': labels,
+        'caps': caps,
         'rules': {'firstSlot': st['firstSlot'], 'lastSlot': st['lastSlot'], 'cap': CAP, 'stopAdr': 0.5, 'targetAdr': TARGET_ADR, 'exitSlot': 354, 'riskInr': ml.RISK},
         'list': lst,
         'models': models,

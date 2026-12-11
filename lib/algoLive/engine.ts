@@ -7,7 +7,7 @@ import { SCREENER } from '../setups/universe';
 import { sizeFor } from '../setups/costs';
 import { onTick, TICK } from '../study/mine';
 import { dailyBefore, factsAt, hasMinute } from './features';
-import { addRanks, modelKey, predictVector, vectorOf, versionOf, type LiveModel, type Version } from './model';
+import { addRanks, applyCap, modelKey, predictVector, TP2_CAPS, vectorOf, versionOf, type LiveModel, type Tp2Cap, type Version } from './model';
 import { avgVolOf, gateToday, ret20dOf, turnoverOf, type GateToday } from './wide';
 import { rankList, type DailyContext, type ListRank } from './dailyList';
 import { fetchResultsDays } from '../ml/iter17Data';
@@ -95,7 +95,11 @@ export const note = (s: DayState, msg: string) => { s.log.push({ at: Date.now(),
  * settings that last from day to day (the page sets them): the risk a trade of the narrow model, which model to trade,
  * and the wide model's position size (rupees of stock a trade; it was judged at ₹10 lakh, it starts small)
  */
-export interface Settings { riskInr: number; version: Version; positionInr: number }
+export interface Settings {
+  riskInr: number; version: Version; positionInr: number;
+  /** (TP2) its trades a day: 2 (iteration 26) or 4 (iteration 28); the model carries a bar for each */
+  tp2Cap: Tp2Cap;
+}
 export const RISK_MIN = 50, RISK_MAX = 5000, RISK_DEFAULT = 300;
 export const POSITION_MIN = 25_000, POSITION_MAX = 1_000_000, POSITION_DEFAULT = 150_000;
 const SETTINGS_KEY = 'setups/live/settings.json';
@@ -106,6 +110,7 @@ export async function loadSettings(store: Store): Promise<Settings> {
     riskInr: Number.isFinite(r) && r >= RISK_MIN && r <= RISK_MAX ? r : RISK_DEFAULT,
     version: s?.version === 'wide' || s?.version === 'w' ? s.version : 'narrow',
     positionInr: Number.isFinite(p) && p >= POSITION_MIN && p <= POSITION_MAX ? p : POSITION_DEFAULT,
+    tp2Cap: (TP2_CAPS as readonly number[]).includes(Number(s?.tp2Cap)) ? (Number(s!.tp2Cap) as Tp2Cap) : 2,
   };
 }
 export async function saveSettings(store: Store, s: Settings): Promise<void> { await putJson(store, SETTINGS_KEY, s); }
@@ -120,9 +125,13 @@ export async function loadModelOf(store: Store, version: Version, fresh = false)
   if (m) modelCache.set(key, { at: Date.now(), m });
   return m;
 }
-/** the model Algo Live trades: the one the page is switched to (Settings.version) */
+/** the model as traded under these settings: TP2 at its switched cap (its bar for that cap); the others as they are */
+export const tradedModel = (m: LiveModel | undefined, settings: Pick<Settings, 'version' | 'tp2Cap'>): LiveModel | undefined =>
+  m && settings.version === 'w' ? applyCap(m, settings.tp2Cap) : m;
+/** the model Algo Live trades: the one the page is switched to (Settings.version), at TP2's switched cap */
 export async function loadModel(store: Store, fresh = false): Promise<LiveModel | undefined> {
-  return loadModelOf(store, (await loadSettings(store)).version, fresh);
+  const settings = await loadSettings(store);
+  return tradedModel(await loadModelOf(store, settings.version, fresh), settings);
 }
 
 class Gate { private next = 0; constructor(private gap: number) {} async wait() { const now = Date.now(), at = Math.max(now, this.next); this.next = at + this.gap; if (at > now) await new Promise((r) => setTimeout(r, at - now)); } }
