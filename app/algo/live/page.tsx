@@ -4,6 +4,7 @@ import { Loader2 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { Card, rr } from '@/components/setups/parts';
 import { modelMonths } from '@/lib/algoLive/modelMonth';
+import { pickTab, recordUrl, RECORD_CHANNEL, type RecordMsg } from '@/lib/book/recordCmd';
 
 /**
  * Algo Live: the strategy an Algo Lab iteration picked (iteration 10 so far; the model says which: lib/algoLive/active.ts),
@@ -244,7 +245,36 @@ export default function AlgoLivePage() {
   const chartHref = (sym: string) => { const sid = st?.list.find((x) => x.symbol === sym)?.securityId; return `/chart?symbol=${encodeURIComponent(sym)}&algo=${st?.date ?? today.date}${sid ? `&sid=${sid}` : ''}`; };
   const vetoed = new Set(st?.vetoes ?? []);
   const nextSlot = SLOTS.find((k) => today.sec < (555 + k) * 60 + AFTER);
-  const recordText = (snap?.record ?? []).join(',');
+  // the list for the Order Book: TP2's best 50 once ranked (09:25), else the day list's 50 busiest
+  const best50 = tp2 && st?.dayList?.length ? st.dayList.filter((x) => x.inList).sort((a, b) => a.rank! - b.rank!).map((x) => x.symbol) : null;
+  const recordSyms = best50 ?? snap?.record ?? [];
+  const recordText = recordSyms.join(',');
+  // "Record in Order Book": an open Order Book tab takes the list (and starts recording); with none open, a new tab does
+  const heard = useRef(new Map<string, { at: number; recording: boolean }>());
+  const [obMsg, setObMsg] = useState('');
+  const chRef = useRef<BroadcastChannel | null>(null);
+  useEffect(() => {
+    let ch: BroadcastChannel | null = null;
+    try { ch = new BroadcastChannel(RECORD_CHANNEL); } catch { return; }
+    chRef.current = ch;
+    ch.onmessage = (e: MessageEvent<RecordMsg>) => {
+      const m = e.data;
+      if (m?.type === 'here') heard.current.set(m.tab, { at: m.at, recording: m.recording });
+      if (m?.type === 'ack') setObMsg(m.message);
+    };
+    return () => { ch?.close(); chRef.current = null; };
+  }, []);
+  const recordInOrderBook = () => {
+    if (!recordSyms.length) return;
+    const to = pickTab(heard.current, Date.now());
+    if (to && chRef.current) {
+      setObMsg('Sending to the open Order Book tab…');
+      chRef.current.postMessage({ type: 'record', id: Math.random().toString(36).slice(2), to, symbols: recordSyms } satisfies RecordMsg);
+    } else {
+      window.open(recordUrl(recordSyms), '_blank');
+      setObMsg('Opened Order Book in a new tab: it replaces the list and starts recording once it has loaded (keep that tab open).');
+    }
+  };
 
   return (
     <div className="min-h-screen bg-brand-bg text-ink font-sans pb-24">
@@ -360,11 +390,15 @@ export default function AlgoLivePage() {
               )}
               {!!st?.list.length && (
                 <>
-                  <p className="text-xs text-ink-2">{st.list.length} stocks{st.listAt ? ` · made ${clock(st.listAt)}` : ' · still being made'}{st.list.length > 50 ? ` · the 50 busiest below for the Order Book (all ${st.list.length} are scored)` : ''}. Paste into Order Book → Start recording.</p>
+                  <p className="text-xs text-ink-2">{st.list.length} stocks{st.listAt ? ` · made ${clock(st.listAt)}` : ' · still being made'}{best50 ? ` · below: TP2's best ${best50.length} (ranked at 09:25) for the Order Book` : st.list.length > 50 ? ` · the 50 busiest below for the Order Book (all ${st.list.length} are scored)${tp2 ? '; from 09:25 TP2\'s best 50 replace them here: press Record in Order Book again then' : ''}` : ''}. Record in Order Book replaces its list and starts recording.</p>
                   <div className="flex items-start gap-2">
                     <textarea readOnly value={recordText} className="h-20 flex-1 rounded-lg border border-line bg-brand-bg p-2 font-mono text-[11px]" />
-                    <button className={btn} onClick={async () => { await navigator.clipboard.writeText(recordText); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? 'Copied' : 'Copy'}</button>
+                    <div className="flex flex-col gap-1.5">
+                      <button className={btn} onClick={async () => { await navigator.clipboard.writeText(recordText); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? 'Copied' : 'Copy'}</button>
+                      <button className={`${btn} border-brand-accent text-brand-accent`} disabled={!recordSyms.length} onClick={recordInOrderBook}>Record in Order Book</button>
+                    </div>
                   </div>
+                  {obMsg && <p className="text-[11px] text-ink-2">{obMsg}</p>}
                 </>
               )}
             </Card>

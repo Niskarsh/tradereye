@@ -1,5 +1,6 @@
 "use client";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { parseSymbols, RECORD_CHANNEL, RECORD_PARAM, type RecordMsg } from '@/lib/book/recordCmd';
 import { Bell, BellOff, BellRing, ChevronLeft, ChevronRight, ImagePlus, Loader2, Maximize2, Minimize2, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { TokenBar } from '@/components/auth/TokenBar';
@@ -157,8 +158,10 @@ export default function OrderBookPage() {
   useEffect(() => { try { localStorage.setItem(CHARTS_KEY, JSON.stringify(charts)); } catch { /* ignore */ } }, [charts]);
 
   // the saved list (same on every device; needs only the Google sign-in)
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
-    api('/api/book/watchlist').then((r) => r.json()).then((j) => { if (Array.isArray(j.list)) { setList(j.list); rec.current!.list = rec.current!.info.status === 'recording' ? rec.current!.list : j.list; } }).catch(() => {});
+    api('/api/book/watchlist').then((r) => r.json()).then((j) => { if (Array.isArray(j.list)) { setList(j.list); rec.current!.list = rec.current!.info.status === 'recording' ? rec.current!.list : j.list; } })
+      .catch(() => {}).finally(() => setLoaded(true));
   }, [api]);
 
   const saveList = useCallback(async (symbols: string[]) => {
@@ -214,6 +217,46 @@ export default function OrderBookPage() {
     if (r0.info.status !== 'recording' && token && clientId) await r0.start(r0.list, token, clientId);
   };
   const start = () => { if (token && clientId) void rec.current!.start(list, token, clientId); };
+
+  // "Record in Order Book" from Algo Live: this list replaces the whole list (yesterday's included) and recording starts
+  const recordFromAlgo = useCallback(async (symbols: string[]): Promise<{ ok: boolean; message: string }> => {
+    if (!symbols.length) return { ok: false, message: 'No stocks were sent.' };
+    await saveList(symbols.slice(0, 50));
+    const r0 = rec.current!;
+    if (r0.info.status === 'recording') return { ok: true, message: `Order Book: list replaced (${r0.list.length} stocks), recording` };
+    if (!token || !clientId) return { ok: false, message: 'Order Book: list replaced, but the Dhan token is missing there: log in on the Dhan login tab, then press Start recording.' };
+    await r0.start(r0.list, token, clientId);
+    const st = r0.info.status as RecInfo['status'];
+    return st === 'recording' || st === 'loading' ? { ok: true, message: `Order Book: list replaced (${r0.list.length} stocks), recording started` }
+      : st === 'other-tab' ? { ok: false, message: 'Order Book: list replaced, but another Order Book tab is recording: stop it there.' }
+      : { ok: false, message: 'Order Book: list replaced, but recording did not start: press Start recording there.' };
+  }, [saveList, token, clientId]);
+  // opened by Algo Live with ?record=...: once the saved list has loaded (so it cannot overwrite this one) and the token is in
+  const fromUrl = useRef(false);
+  useEffect(() => {
+    if (fromUrl.current || !loaded || !token || !clientId) return;
+    const syms = parseSymbols(new URLSearchParams(window.location.search).get(RECORD_PARAM) ?? '');
+    if (!syms.length) return;
+    fromUrl.current = true;
+    window.history.replaceState(null, '', window.location.pathname); // a reload must not do it again
+    void recordFromAlgo(syms).then((r) => setListMsg(r.message));
+  }, [loaded, token, clientId, recordFromAlgo]);
+  // an open Order Book tab: says it is here, and takes Algo Live's list when sent
+  const recordRef = useRef(recordFromAlgo); recordRef.current = recordFromAlgo;
+  useEffect(() => {
+    let ch: BroadcastChannel | null = null;
+    try { ch = new BroadcastChannel(RECORD_CHANNEL); } catch { return; }
+    const tab = Math.random().toString(36).slice(2);
+    const here = () => ch!.postMessage({ type: 'here', tab, at: Date.now(), recording: rec.current!.info.status === 'recording' } satisfies RecordMsg);
+    here();
+    const id = setInterval(here, 2000);
+    ch.onmessage = (e: MessageEvent<RecordMsg>) => {
+      const m = e.data;
+      if (m?.type !== 'record' || m.to !== tab) return;
+      void recordRef.current(m.symbols).then((r) => { setListMsg(r.message); ch!.postMessage({ type: 'ack', id: m.id, ...r } satisfies RecordMsg); });
+    };
+    return () => { clearInterval(id); ch?.close(); };
+  }, []);
   const stop = () => { void rec.current!.stop(); };
   useEffect(() => () => { void rec.current?.stop(); }, []);
 
