@@ -52,3 +52,8 @@ test('TP2: at 09:25 the best 50 go to an open Order Book tab by themselves, once
   const auto = al.slice(al.indexOf('const flag = `algoLive.autoRecord'), al.indexOf('const recordBox = ('));
   assert.ok(auto.includes("type: 'record'") && !auto.includes('window.open') && !auto.includes('window.confirm'), 'no popup without a click, no question');
 });
+
+test('TP2 before 09:25: a plain Open Order Book button (no list change), so a tab is there for the auto-send', () => {
+  const al = readFileSync('app/algo/live/page.tsx', 'utf8');
+  assert.ok(al.includes("onClick={() => { window.open('/order-book', '_blank');") && al.includes('>Open Order Book</button>'));
+});

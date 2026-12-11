@@ -534,7 +534,11 @@ export default function AlgoLivePage() {
                 <div className="mt-2 space-y-1.5 rounded-lg border border-line px-3 py-2">
                   {best50
                     ? <p className="text-xs text-ink-2"><b>TP2&apos;s best {best50.length}</b>, ranked at {st.dayListAt ? clock(st.dayListAt) : '09:25'} from {st.dayList!.filter((x) => x.rank !== null).length} stocks: only these may trade today. With this page and an Order Book tab open they go to the Order Book by themselves; Record in Order Book does it by hand.</p>
-                    : <p className="text-xs text-ink-3">TP2&apos;s best 50 are ranked at 09:25 (it needs today&apos;s open) and show here, ready for the Order Book. Until then nothing may trade.</p>}
+                    : <div className="flex flex-wrap items-center gap-2">
+                        <p className="flex-1 text-xs text-ink-3">TP2&apos;s best 50 are ranked at 09:25 (it needs today&apos;s open) and then go by themselves to an open Order Book tab (list replaced, recording). Until then nothing may trade. Open the Order Book now so it is there at 09:25.</p>
+                        <button className={btn} onClick={() => { window.open('/order-book', '_blank'); setObMsg('Order Book opened: keep that tab open; at 09:25 TP2\'s best 50 go there by themselves.'); }}>Open Order Book</button>
+                      </div>}
+                  {!best50 && obMsg && <p className="text-[11px] text-ink-2">{obMsg}</p>}
                   {best50 && recordBox}
                 </div>
               )}
