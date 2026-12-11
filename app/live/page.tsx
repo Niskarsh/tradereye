@@ -1,5 +1,6 @@
 "use client";
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { LIVE_CHANNEL, LIVE_PARAM, type LiveMsg } from '@/lib/book/recordCmd';
 import { Loader2, Play, RefreshCcw, Square, KeyRound, Wrench, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/context/AuthContext';
@@ -66,6 +67,43 @@ export default function LivePage() {
       setMaintMsg('Logs cleared.');
     } catch (e) { setMaintMsg((e as Error).message); } finally { setMaint(''); }
   };
+
+  // "Start live recording" from Algo Live: a running session is left alone; otherwise yesterday's logs are emptied and the
+  // session starts (lib/book/recordCmd.ts)
+  const runningRef = useRef(running);
+  useEffect(() => { runningRef.current = running; }, [running]);
+  const startFresh = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    if (runningRef.current) return { ok: false, message: 'Live recording is already running: left as it is.' };
+    if (!token) return { ok: false, message: 'Live page: no Dhan token there: log in on the Dhan login tab, then press Start session.' };
+    try { await postWithToken('/api/live/clear-logs', token); }
+    catch (e) { return { ok: false, message: `Live page: could not clear yesterday's logs (${(e as Error).message}): nothing started.` }; }
+    await s.start();
+    return { ok: true, message: 'Live page: yesterday\'s logs cleared, recording started.' };
+  }, [token, s]);
+  const fromUrl = useRef(false);
+  useEffect(() => {
+    if (fromUrl.current || !token) return;
+    if (new URLSearchParams(window.location.search).get(LIVE_PARAM) !== '1') return;
+    fromUrl.current = true;
+    window.history.replaceState(null, '', window.location.pathname); // a reload must not clear the logs again
+    void startFresh().then((r) => setMaintMsg(r.message));
+  }, [token, startFresh]);
+  const startRef = useRef(startFresh);
+  useEffect(() => { startRef.current = startFresh; }, [startFresh]);
+  useEffect(() => {
+    let ch: BroadcastChannel | null = null;
+    try { ch = new BroadcastChannel(LIVE_CHANNEL); } catch { return; }
+    const tab = Math.random().toString(36).slice(2);
+    const here = () => ch!.postMessage({ type: 'here', tab, at: Date.now(), running: runningRef.current } satisfies LiveMsg);
+    here();
+    const id = setInterval(here, 2000);
+    ch.onmessage = (e: MessageEvent<LiveMsg>) => {
+      const m = e.data;
+      if (m?.type !== 'start' || m.to !== tab) return;
+      void startRef.current().then((r) => { setMaintMsg(r.message); ch!.postMessage({ type: 'ack', id: m.id, ...r } satisfies LiveMsg); });
+    };
+    return () => { clearInterval(id); ch?.close(); };
+  }, []);
 
   return (
     <div className="min-h-screen bg-brand-bg text-zinc-100 font-sans pb-24">
