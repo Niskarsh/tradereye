@@ -24,3 +24,15 @@ test('record in Order Book: both pages are wired (replace the whole list, then s
   assert.ok(al.includes('>Record in Order Book</button>') && al.includes("window.open(recordUrl(recordSyms), '_blank')"));
   assert.ok(al.includes('st.dayList.filter((x) => x.inList)'), 'TP2: the best 50 once ranked');
 });
+
+test('start live recording: a running Live session is left alone; else yesterday\'s logs are cleared, then it starts', () => {
+  const live = readFileSync('app/live/page.tsx', 'utf8');
+  const a = live.indexOf('if (runningRef.current) return'), b = live.indexOf("postWithToken('/api/live/clear-logs', token)", a), c = live.indexOf('await s.start();', b);
+  assert.ok(a > 0 && b > a && c > b, 'running check, then clear, then start');
+  assert.ok(live.includes('m.to !== tab') && live.includes('window.history.replaceState'));
+  const al = readFileSync('app/algo/live/page.tsx', 'utf8');
+  assert.ok(al.includes('>\n                  Start live recording') || al.includes('Start live recording'));
+  assert.ok(al.includes("window.alert('Live recording is already running. Nothing was changed.')"));
+  assert.ok(al.includes('window.open(LIVE_URL, \'_blank\')'));
+  assert.ok(al.includes('if (h?.recording && !window.confirm(`Order Book is already recording'), 'a recording Order Book is never replaced without asking');
+});

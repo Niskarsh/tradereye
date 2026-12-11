@@ -8,7 +8,7 @@
 export const RECORD_CHANNEL = 'tradereye-orderbook-cmd';
 export const RECORD_PARAM = 'record';
 export type RecordMsg =
-  | { type: 'here'; tab: string; at: number; recording: boolean }
+  | { type: 'here'; tab: string; at: number; recording: boolean; stocks?: number }
   /** to one tab only (the recording one if any): two open Order Book tabs must not both act */
   | { type: 'record'; id: string; to: string; symbols: string[] }
   | { type: 'ack'; id: string; ok: boolean; message: string };
@@ -24,3 +24,17 @@ export function pickTab(heard: Map<string, { at: number; recording: boolean }>, 
   const rec = live.filter(([, h]) => h.recording);
   return (rec.length ? rec : live).sort((a, b) => b[1].at - a[1].at)[0][0];
 }
+
+/**
+ * "Start live recording" (the Algo Live page → the Live page, which captures your trades into the sheet): the same idea on
+ * its own channel. A Live tab that is already running is never touched (Algo Live just says so); one that is not empties
+ * yesterday's logs (order-state, order-events, live-trades) and starts the session. With no Live tab open, Algo Live opens
+ * `/live?start=1`, which does the same once it has loaded.
+ */
+export const LIVE_CHANNEL = 'tradereye-live-cmd';
+export const LIVE_PARAM = 'start';
+export const LIVE_URL = `/live?${LIVE_PARAM}=1`;
+export type LiveMsg =
+  | { type: 'here'; tab: string; at: number; running: boolean }
+  | { type: 'start'; id: string; to: string }
+  | { type: 'ack'; id: string; ok: boolean; message: string };

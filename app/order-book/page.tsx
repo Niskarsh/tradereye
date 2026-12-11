@@ -247,7 +247,7 @@ export default function OrderBookPage() {
     let ch: BroadcastChannel | null = null;
     try { ch = new BroadcastChannel(RECORD_CHANNEL); } catch { return; }
     const tab = Math.random().toString(36).slice(2);
-    const here = () => ch!.postMessage({ type: 'here', tab, at: Date.now(), recording: rec.current!.info.status === 'recording' } satisfies RecordMsg);
+    const here = () => ch!.postMessage({ type: 'here', tab, at: Date.now(), recording: rec.current!.info.status === 'recording', stocks: rec.current!.list.length } satisfies RecordMsg);
     here();
     const id = setInterval(here, 2000);
     ch.onmessage = (e: MessageEvent<RecordMsg>) => {

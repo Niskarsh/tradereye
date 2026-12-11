@@ -4,7 +4,7 @@ import { Loader2 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { Card, rr } from '@/components/setups/parts';
 import { modelMonths } from '@/lib/algoLive/modelMonth';
-import { pickTab, recordUrl, RECORD_CHANNEL, type RecordMsg } from '@/lib/book/recordCmd';
+import { LIVE_CHANNEL, LIVE_URL, pickTab, recordUrl, RECORD_CHANNEL, type LiveMsg, type RecordMsg } from '@/lib/book/recordCmd';
 
 /**
  * Algo Live: the strategy an Algo Lab iteration picked (iteration 10 so far; the model says which: lib/algoLive/active.ts),
@@ -250,7 +250,7 @@ export default function AlgoLivePage() {
   const recordSyms = best50 ?? snap?.record ?? [];
   const recordText = recordSyms.join(',');
   // "Record in Order Book": an open Order Book tab takes the list (and starts recording); with none open, a new tab does
-  const heard = useRef(new Map<string, { at: number; recording: boolean }>());
+  const heard = useRef(new Map<string, { at: number; recording: boolean; stocks?: number }>());
   const [obMsg, setObMsg] = useState('');
   const chRef = useRef<BroadcastChannel | null>(null);
   useEffect(() => {
@@ -259,14 +259,43 @@ export default function AlgoLivePage() {
     chRef.current = ch;
     ch.onmessage = (e: MessageEvent<RecordMsg>) => {
       const m = e.data;
-      if (m?.type === 'here') heard.current.set(m.tab, { at: m.at, recording: m.recording });
+      if (m?.type === 'here') heard.current.set(m.tab, { at: m.at, recording: m.recording, stocks: m.stocks });
       if (m?.type === 'ack') setObMsg(m.message);
     };
     return () => { ch?.close(); chRef.current = null; };
   }, []);
+  // "Start live recording": the Live page captures your trades into the sheet (lib/book/recordCmd.ts)
+  const liveHeard = useRef(new Map<string, { at: number; recording: boolean }>());
+  const liveCh = useRef<BroadcastChannel | null>(null);
+  const [liveMsg, setLiveMsg] = useState('');
+  useEffect(() => {
+    let ch: BroadcastChannel | null = null;
+    try { ch = new BroadcastChannel(LIVE_CHANNEL); } catch { return; }
+    liveCh.current = ch;
+    ch.onmessage = (e: MessageEvent<LiveMsg>) => {
+      const m = e.data;
+      if (m?.type === 'here') liveHeard.current.set(m.tab, { at: m.at, recording: m.running });
+      if (m?.type === 'ack') setLiveMsg(m.message);
+    };
+    return () => { ch?.close(); liveCh.current = null; };
+  }, []);
+  const startLiveRecording = () => {
+    const to = pickTab(liveHeard.current, Date.now());
+    if (to && liveHeard.current.get(to)?.recording) { window.alert('Live recording is already running. Nothing was changed.'); setLiveMsg('Live recording is already running.'); return; }
+    if (to && liveCh.current) {
+      setLiveMsg('Sending to the open Live tab…');
+      liveCh.current.postMessage({ type: 'start', id: Math.random().toString(36).slice(2), to } satisfies LiveMsg);
+    } else {
+      window.open(LIVE_URL, '_blank');
+      setLiveMsg('Opened the Live page in a new tab: it clears yesterday\'s logs and starts recording once it has loaded (keep that tab open).');
+    }
+  };
   const recordInOrderBook = () => {
     if (!recordSyms.length) return;
     const to = pickTab(heard.current, Date.now());
+    const h = to ? heard.current.get(to) : undefined;
+    // already recording: never replaced without asking
+    if (h?.recording && !window.confirm(`Order Book is already recording${h.stocks ? ` ${h.stocks} stocks` : ''}.\n\nOK replaces its list with these ${recordSyms.length} and keeps recording; Cancel leaves it as it is.`)) { setObMsg('Order Book is already recording: left as it is.'); return; }
     if (to && chRef.current) {
       setObMsg('Sending to the open Order Book tab…');
       chRef.current.postMessage({ type: 'record', id: Math.random().toString(36).slice(2), to, symbols: recordSyms } satisfies RecordMsg);
@@ -408,12 +437,17 @@ export default function AlgoLivePage() {
                 <button disabled={killOn} onClick={() => control({ armed: !st?.armed })} className={`rounded-xl border-2 px-4 py-2 text-sm font-black disabled:opacity-50 ${st?.armed ? 'border-data-green bg-data-green/15 text-data-green' : 'border-line-strong text-ink-2'}`}>
                   {st?.armed ? 'ARMED · click to disarm' : 'NOT ARMED · click to arm'}
                 </button>
+                <button disabled={!token} onClick={startLiveRecording} title="Opens the Live page (or uses the one open), clears yesterday's logs and starts capturing your trades into the sheet. A running session is left alone."
+                  className="rounded-xl border-2 border-brand-accent/60 px-4 py-2 text-sm font-black text-brand-accent disabled:opacity-50">
+                  Start live recording
+                </button>
                 {(st?.armed || killMsg) && !killOn && (
                   <button disabled={!token || !!busy} onClick={killSwitch} className="rounded-xl border-2 border-data-red/60 px-4 py-2 text-sm font-black text-data-red-text disabled:opacity-50">
                     {busy === 'kill' ? 'Working…' : st?.armed ? 'DISARM + KILL SWITCH · no trades today' : 'KILL SWITCH · no trades today'}
                   </button>
                 )}
               </div>
+              {liveMsg && <p className="text-[11px] text-ink-2">{liveMsg}</p>}
               {killOn && <p className="text-xs font-bold text-data-red-text">Kill switch ON at Dhan: no order can go through on your account today.</p>}
               {killMsg && <p className="text-xs font-bold text-data-red-text">{killMsg}</p>}
               {wide ? (
