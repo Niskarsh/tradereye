@@ -79,7 +79,8 @@ export default function AlgoLivePage() {
   const [killOn, setKillOn] = useState(false);
   const [killMsg, setKillMsg] = useState('');
   const [copied, setCopied] = useState(false);
-  const [view, setView] = useState<number | null>(null);
+  // a close picked by hand stays on screen only until a newer close is decided: then the newest shows again
+  const [view, setView] = useState<{ slot: number; latest: number } | null>(null);
   const running = useRef(new Set<number>());
   const lastTry = useRef(new Map<number, number>());
   const squaredOff = useRef(false);
@@ -159,7 +160,7 @@ export default function AlgoLivePage() {
     running.current.add(k);
     lastTry.current.set(k, Date.now());
     setBusy(`tick${k}`);
-    try { await api('/api/algo-live/tick', { slot: k }); setView(k); }
+    try { await api('/api/algo-live/tick', { slot: k }); }
     catch (e) { setErr(`${hhmm(k)}: ${(e as Error).message}`); running.current.delete(k); }
     finally { setBusy(''); refresh(); }
   }, [api, refresh]);
@@ -238,7 +239,8 @@ export default function AlgoLivePage() {
     if (!squaredOff.current && today.sec >= 15 * 3600 + 8 * 60 && today.sec < 15 * 3600 + 10 * 60) { squaredOff.current = true; scalerCall('squareoff'); }
   }, [today.sec, open, token, stale, scalerCall]);
 
-  const shown = view ?? Math.max(-1, ...Object.keys(st?.ticks ?? {}).map(Number));
+  const latest = Math.max(-1, ...Object.keys(st?.ticks ?? {}).map(Number));
+  const shown = view && view.latest === latest && st?.ticks[String(view.slot)] ? view.slot : latest;
   const tick = st?.ticks[String(shown)];
   const shortlist = st?.ticks['10'];
   // a ticker opens Charts in a new tab, with what Algo Live saw that day
@@ -247,7 +249,7 @@ export default function AlgoLivePage() {
   const nextSlot = SLOTS.find((k) => today.sec < (555 + k) * 60 + AFTER);
   // the list for the Order Book: TP2's best 50 once ranked (09:25), else the day list's 50 busiest
   const best50 = tp2 && st?.dayList?.length ? st.dayList.filter((x) => x.inList).sort((a, b) => a.rank! - b.rank!).map((x) => x.symbol) : null;
-  const recordSyms = best50 ?? snap?.record ?? [];
+  const recordSyms = tp2 ? best50 ?? [] : snap?.record ?? [];
   const recordText = recordSyms.join(',');
   // "Record in Order Book": an open Order Book tab takes the list (and starts recording); with none open, a new tab does
   const heard = useRef(new Map<string, { at: number; recording: boolean; stocks?: number }>());
@@ -290,6 +292,18 @@ export default function AlgoLivePage() {
       setLiveMsg('Opened the Live page in a new tab: it clears yesterday\'s logs and starts recording once it has loaded (keep that tab open).');
     }
   };
+  const recordBox = (
+    <>
+      <div className="flex items-start gap-2">
+        <textarea readOnly value={recordText} className="h-20 flex-1 rounded-lg border border-line bg-brand-bg p-2 font-mono text-[11px]" />
+        <div className="flex flex-col gap-1.5">
+          <button className={btn} onClick={async () => { await navigator.clipboard.writeText(recordText); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? 'Copied' : 'Copy'}</button>
+          <button className={`${btn} border-brand-accent text-brand-accent`} disabled={!recordSyms.length} onClick={() => recordInOrderBook()}>Record in Order Book</button>
+        </div>
+      </div>
+      {obMsg && <p className="text-[11px] text-ink-2">{obMsg}</p>}
+    </>
+  );
   const recordInOrderBook = () => {
     if (!recordSyms.length) return;
     const to = pickTab(heard.current, Date.now());
@@ -412,22 +426,11 @@ export default function AlgoLivePage() {
                   ? <p className={`text-xs ${st.gate.hot ? 'font-bold text-brand-accent' : 'text-ink-2'}`}>Market gate: the market&apos;s 20-day move is {st.gate.move.toFixed(2)}% ({st.gate.stocks} stocks){st.gate.bar !== null ? `, the top third of its last ${st.gate.history} days starts at ${st.gate.bar.toFixed(2)}%` : ''}. {st.gate.hot ? 'HOT: no trades today.' : 'Not hot: trading as usual.'}</p>
                   : <p className="text-xs font-bold text-brand-accent">Market gate unknown: no trades today. Make the list again once the wide model is in place.</p>
               )}
-              {tp2 && !otherList && !!st?.listAt && (
-                st.dayList?.length
-                  ? <p className="text-xs text-ink-2">Ranked at {st.dayListAt ? clock(st.dayListAt) : '09:25'}: {st.dayList.filter((x) => x.rank !== null).length} stocks; the best {model?.listTop ?? 50} may trade: <span className="font-mono">{st.dayList.filter((x) => x.inList).sort((a, b) => a.rank! - b.rank!).map((x) => x.symbol).join(', ')}</span></p>
-                  : <p className="text-xs text-ink-3">The list is ranked at 09:25 (it needs today&apos;s open); until then nothing may trade.</p>
-              )}
-              {!!st?.list.length && (
-                <>
-                  <p className="text-xs text-ink-2">{st.list.length} stocks{st.listAt ? ` · made ${clock(st.listAt)}` : ' · still being made'}{best50 ? ` · below: TP2's best ${best50.length} (ranked at 09:25) for the Order Book` : st.list.length > 50 ? ` · the 50 busiest below for the Order Book (all ${st.list.length} are scored)${tp2 ? '; from 09:25 TP2\'s best 50 replace them here: press Record in Order Book again then' : ''}` : ''}. Record in Order Book replaces its list and starts recording.</p>
-                  <div className="flex items-start gap-2">
-                    <textarea readOnly value={recordText} className="h-20 flex-1 rounded-lg border border-line bg-brand-bg p-2 font-mono text-[11px]" />
-                    <div className="flex flex-col gap-1.5">
-                      <button className={btn} onClick={async () => { await navigator.clipboard.writeText(recordText); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? 'Copied' : 'Copy'}</button>
-                      <button className={`${btn} border-brand-accent text-brand-accent`} disabled={!recordSyms.length} onClick={recordInOrderBook}>Record in Order Book</button>
-                    </div>
-                  </div>
-                  {obMsg && <p className="text-[11px] text-ink-2">{obMsg}</p>}
+              {!!st?.list.length && (tp2
+                ? <p className="text-xs text-ink-2">{st.list.length} stocks{st.listAt ? ` · made ${clock(st.listAt)}` : ' · still being made'}: all are prepared and ranked at 09:25. The best 50 (for the Order Book) show under 3 · The closes.</p>
+                : <>
+                  <p className="text-xs text-ink-2">{st.list.length} stocks{st.listAt ? ` · made ${clock(st.listAt)}` : ' · still being made'}{st.list.length > 50 ? ` · the 50 busiest below for the Order Book (all ${st.list.length} are scored)` : ''}. Record in Order Book replaces its list and starts recording.</p>
+                  {recordBox}
                 </>
               )}
             </Card>
@@ -475,7 +478,7 @@ export default function AlgoLivePage() {
                   const t = st?.ticks[String(k)];
                   const due = today.sec >= (555 + k) * 60;
                   return (
-                    <button key={k} onClick={() => (t ? setView(k) : due ? runTick(k) : undefined)} disabled={!t && (!due || !token || !st?.list.length || busy.startsWith('tick'))}
+                    <button key={k} onClick={() => (t ? setView(k === latest ? null : { slot: k, latest }) : due ? runTick(k) : undefined)} disabled={!t && (!due || !token || !st?.list.length || busy.startsWith('tick'))}
                       className={`rounded-full border px-2.5 py-1 font-mono text-[11px] ${t ? (t.picked.length ? 'border-data-green text-data-green' : 'border-line-strong text-ink-2') : k === nextSlot ? 'border-brand-accent text-brand-accent' : 'border-line text-ink-3'} ${shown === k ? 'ring-1 ring-brand-accent' : ''}`}>
                       {busy === `tick${k}` ? '…' : hhmm(k)}{k === 10 ? ' list' : ''}{t?.picked.length ? ` ✓${t.picked.length}` : ''}
                     </button>
@@ -503,6 +506,14 @@ export default function AlgoLivePage() {
                 </>
               )}
               {!tick && shortlist === undefined && <p className="text-[11px] text-ink-3">Nothing scored yet today.</p>}
+              {tp2 && !otherList && !!st?.listAt && (
+                <div className="mt-2 space-y-1.5 rounded-lg border border-line px-3 py-2">
+                  {best50
+                    ? <p className="text-xs text-ink-2"><b>TP2&apos;s best {best50.length}</b>, ranked at {st.dayListAt ? clock(st.dayListAt) : '09:25'} from {st.dayList!.filter((x) => x.rank !== null).length} stocks: only these may trade today. Record in Order Book replaces its list and starts recording.</p>
+                    : <p className="text-xs text-ink-3">TP2&apos;s best 50 are ranked at 09:25 (it needs today&apos;s open) and show here, ready for the Order Book. Until then nothing may trade.</p>}
+                  {best50 && recordBox}
+                </div>
+              )}
               {!!st?.vetoes.length && <p className="text-[11px] text-ink-2">Vetoed: {st.vetoes.map((v) => <button key={v} className="mr-1 underline" onClick={() => control({ veto: v, on: false })}>{v} ✕</button>)}</p>}
             </Card>
 
