@@ -1,5 +1,6 @@
 # Algo Live model (TP2): trains this month's models for iteration 26's pick, TP2 (W on the day's best 50, 2R target), from
-# the newest Algo Lab iteration 26 dataset (its "grid-i26" and "daily-i26" files, kept 3 days), checks that the live engine
+# the TP2 dataset of the newest backtest run (My Setups → Re-run: its "grid-tp2" and "daily-tp2" files, kept 7 days; until
+# the first such run, Algo Lab iteration 26's own "grid-i26" and "daily-i26"), checks that the live engine
 # scores both models and works out the day list's daily facts exactly as Python did, and saves them to S3
 # (setups/live/model-w.json.gz, the month's copy under setups/live/models-w/). The narrow and wide models are not touched.
 # Started by "Make the model" on Algo Live (switched to TP2), or by hand.
@@ -9,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       source_run:
-        description: Algo Lab iteration 26 run (GitHub run id) whose dataset to use; empty = the latest one that still has it
+        description: Backtest (or Algo Lab iteration 26) run (GitHub run id) whose TP2 dataset to use; empty = the latest that still has it
         required: false
         type: string
       month:
@@ -37,22 +38,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN: ${{ inputs.source_run }}
         run: |
-          if [ -n "$SOURCE_RUN" ]; then echo "run=$SOURCE_RUN" >> "$GITHUB_OUTPUT"; exit 0; fi
-          # a run whose model jobs failed or timed out still has a good dataset: any completed run with the artifact counts
-          for r in $(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/algo-lab-26.yml/runs?status=completed&per_page=10" --jq '.workflow_runs[].id'); do
-            n=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$r/artifacts" --jq '[.artifacts[] | select((.name=="grid-i26" or .name=="daily-i26") and .expired==false)] | length')
-            if [ "$n" = "2" ]; then echo "run=$r" >> "$GITHUB_OUTPUT"; echo "dataset from run $r"; exit 0; fi
+          has() { gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$1/artifacts" --jq "[.artifacts[] | select((.name==\"$2\" or .name==\"$3\") and .expired==false)] | length"; }
+          if [ -n "$SOURCE_RUN" ]; then
+            if [ "$(has "$SOURCE_RUN" grid-tp2 daily-tp2)" = "2" ]; then echo "run=$SOURCE_RUN" >> "$GITHUB_OUTPUT"; echo "grid=grid-tp2" >> "$GITHUB_OUTPUT"; echo "daily=daily-tp2" >> "$GITHUB_OUTPUT"; exit 0; fi
+            echo "run=$SOURCE_RUN" >> "$GITHUB_OUTPUT"; echo "grid=grid-i26" >> "$GITHUB_OUTPUT"; echo "daily=daily-i26" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # the newest backtest run (My Setups → Re-run) that built the TP2 dataset
+          for r in $(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/setups-backtest.yml/runs?status=completed&per_page=10" --jq '.workflow_runs[].id'); do
+            if [ "$(has "$r" grid-tp2 daily-tp2)" = "2" ]; then echo "run=$r" >> "$GITHUB_OUTPUT"; echo "grid=grid-tp2" >> "$GITHUB_OUTPUT"; echo "daily=daily-tp2" >> "$GITHUB_OUTPUT"; echo "dataset from backtest run $r"; exit 0; fi
           done
-          echo "::error title=No dataset::No Algo Lab iteration 26 run still has its dataset: press Run on iteration 26 first (it keeps the dataset 3 days)." && exit 1
+          # before the first such backtest (Dec 2026): Algo Lab iteration 26's own dataset, the same one
+          for r in $(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/algo-lab-26.yml/runs?status=completed&per_page=10" --jq '.workflow_runs[].id'); do
+            if [ "$(has "$r" grid-i26 daily-i26)" = "2" ]; then echo "run=$r" >> "$GITHUB_OUTPUT"; echo "grid=grid-i26" >> "$GITHUB_OUTPUT"; echo "daily=daily-i26" >> "$GITHUB_OUTPUT"; echo "dataset from Algo Lab iteration 26 run $r"; exit 0; fi
+          done
+          echo "::error title=No dataset::No backtest run still has the TP2 dataset: press Re-run on My Setups first (it keeps it 7 days)." && exit 1
       - uses: actions/download-artifact@v4
         with:
-          name: grid-i26
+          name: ${{ steps.src.outputs.grid }}
           path: ml-data
           run-id: ${{ steps.src.outputs.run }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
-          name: daily-i26
+          name: ${{ steps.src.outputs.daily }}
           path: ml-data
           run-id: ${{ steps.src.outputs.run }}
           github-token: ${{ github.token }}

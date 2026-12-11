@@ -153,13 +153,16 @@ the page's risk. Algo Lab iterations 24 (the list), 26 (the 2R target) and its 1
   state (`dayList`); a stock outside the best 50 is scored but never picked ("not in the day's best 50 (rank N)").
 - Everything else (closes, orders, protection, 15:08 square-off) is as iteration 10.
 
-### Each month (TP2)
-1. **Algo Lab → Run iteration 26** (outside 08:40–11:15 on weekdays; about 1.5 hours). Its files `grid-i26` and `daily-i26`
-   are the dataset (kept 3 days).
-2. **Make the model** on Algo Live (switched to TP2) or GitHub → Actions → **Algo Live model (TP2)**: it trains both models
-   (the trades and the list), checks the live engine scores both trees and works out the daily facts exactly as Python did
-   (scripts/ml-live-check.ts: it fails the run otherwise) and saves `setups/live/model-w.json.gz` (every month's kept under
-   `setups/live/models-w/`).
+### Each month (TP2) — the same routine as iteration 10
+1. **My Setups → Re-run** (after 15:30 on the month's last day). Besides the backtest it now builds TP2's dataset
+   (`tp2-daily` and `tp2-dataset` jobs in `setups-backtest.yml`: the daily candles through the S3 copy and the ₹250–1000
+   dataset with the 2R column, as Algo Lab iteration 26 built them; about an hour more, alongside the backtest's models).
+   They share the backtest's Dhan token through their own copy (`lib/setups/tp2Data.ts`); the run finishes after them.
+2. **Make the model** on Algo Live (switched to TP2) or GitHub → Actions → **Algo Live model (TP2)**: it takes the newest
+   backtest run's `grid-tp2` + `daily-tp2` (kept 7 days; before the first such run, Algo Lab iteration 26's own files), trains
+   both models (the trades and the list), checks the live engine scores both trees and works out the daily facts exactly as
+   Python did (scripts/ml-live-check.ts: it fails the run otherwise) and saves `setups/live/model-w.json.gz` (every month's
+   kept under `setups/live/models-w/`).
 
 ### Switching (once, before the first TP2 day)
 1. Make the TP2 model for the month (above).

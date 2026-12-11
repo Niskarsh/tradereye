@@ -24,7 +24,7 @@ test('iter26: Run button, workflow, route, Python and the data scripts agree', (
   assert.ok(route.includes("'algo-lab-26.yml'") && route.includes('usesDhan(other24)') && route.includes('I25_STATUS_KEY') && !route.includes('isActive(other'));
   for (const n of [17, 18, 19, 20, 21, 22]) assert.ok(readFileSync(`app/api/algo/iter${n}/route.ts`, 'utf8').includes('isActive(await getJson<RunStatus>(store, I26_STATUS_KEY))'), `iteration ${n} waits for 26`);
   for (const n of [23, 24, 25]) assert.ok(readFileSync(`app/api/algo/iter${n}/route.ts`, 'utf8').includes('usesDhan(await getJson<RunStatus>(store, I26_STATUS_KEY))'), `iteration ${n} knows 26`);
-  assert.ok(readFileSync('scripts/ml-iter18-grid.ts', 'utf8').includes('targets26: ITER26'));
+  assert.ok(readFileSync('scripts/ml-iter18-grid.ts', 'utf8').includes('targets26: ITER26 || TP2'));
   const py = readFileSync('scripts/ml_iter26.py', 'utf8');
   for (const c of I26_TARGET_COLS) assert.ok(py.includes(`'${c}'`), c);
   assert.ok(readFileSync('scripts/ml-swing-data.ts', 'utf8').includes("'iter26' ? I26_STATUS_KEY"));

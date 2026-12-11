@@ -31,7 +31,7 @@ export async function POST(req: Request) {
     if (!(k === SHORTLIST_SLOT || trading)) return NextResponse.json({ error: 'BAD_SLOT', message: `No decision at slot ${k}.` }, { status: 400 });
     const closeMin = 555 + k;
     if (now.min < closeMin) return NextResponse.json({ error: 'TOO_EARLY', message: `The ${slotTime(k)} candle has not closed yet.` }, { status: 425 });
-    if (model.month !== now.date.slice(0, 7)) return NextResponse.json({ error: 'OLD_MODEL', message: `The live model is for ${model.month}; this is ${now.date.slice(0, 7)}. ${settings.version === 'wide' ? 'Run Algo Lab, then' : settings.version === 'w' ? 'Run Algo Lab iteration 26, then' : 'Re-run the backtest and'} the ${wf} workflow.` }, { status: 409 });
+    if (model.month !== now.date.slice(0, 7)) return NextResponse.json({ error: 'OLD_MODEL', message: `The live model is for ${model.month}; this is ${now.date.slice(0, 7)}. ${settings.version === 'wide' ? 'Run Algo Lab, then' : 'Re-run the backtest and'} the ${wf} workflow.` }, { status: 409 });
     const first = await loadState(liveStore, now.date);
     if (!first.list.length) return NextResponse.json({ error: 'NO_LIST', message: 'Make the day list first.' }, { status: 409 });
     if ((first.version ?? 'narrow') !== settings.version) return NextResponse.json({ error: 'OTHER_LIST', message: `Today's day list was made for the ${first.version ?? 'narrow'} model, and Algo Live is switched to ${settings.version}: make the day list again.` }, { status: 409 });
