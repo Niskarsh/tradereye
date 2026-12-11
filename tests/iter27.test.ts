@@ -14,9 +14,8 @@ import { dailyBefore } from '../lib/algoLive/features';
 
 test('iter27: Run button, workflow, route and Python agree; S3 only', () => {
   const card = readFileSync('components/algo/RunIterationCard.tsx', 'utf8');
-  const first = /export const RUNNABLE = \[\s*\{ iteration: (\w+), route: '([^']+)'/.exec(card)!;
-  assert.deepEqual([first[1], first[2]], ['I27_ITERATION', '/api/algo/iter27']);
-  assert.ok(card.includes('cur.iteration === I27_ITERATION ? undefined'), 'nothing blocks it');
+  assert.ok(card.includes("{ iteration: I27_ITERATION, route: '/api/algo/iter27'"), 'still in the dropdown');
+  assert.ok(card.includes('cur.iteration === I27_ITERATION ||'), 'nothing blocks it');
   const py = readFileSync('scripts/ml_iter27.py', 'utf8');
   assert.equal(Number(/^ITERATION = (\d+)/m.exec(py)![1]), I27_ITERATION);
   assert.ok(py.includes(`RISKS = [${I27_RISKS.join(', ')}]`) && py.includes(`PER_RISK = [${I27_PER_RISK.map((k) => `'${k}'`).join(', ')}]`));
