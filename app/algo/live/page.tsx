@@ -468,6 +468,13 @@ export default function AlgoLivePage() {
                   className="rounded-xl border-2 border-brand-accent/60 px-4 py-2 text-sm font-black text-brand-accent disabled:opacity-50">
                   Start live recording
                 </button>
+                {tp2 && (
+                  <button onClick={() => { window.open('/order-book', '_blank'); setObMsg('Order Book opened: keep that tab open; at 09:25 TP2\'s best 50 go there by themselves.'); }}
+                    title="Only opens the Order Book tab. At 09:25 TP2's best 50 go to it by themselves: its list is replaced and recording starts."
+                    className="rounded-xl border-2 border-brand-accent/60 px-4 py-2 text-sm font-black text-brand-accent">
+                    Open Order Book
+                  </button>
+                )}
                 {(st?.armed || killMsg) && !killOn && (
                   <button disabled={!token || !!busy} onClick={killSwitch} className="rounded-xl border-2 border-data-red/60 px-4 py-2 text-sm font-black text-data-red-text disabled:opacity-50">
                     {busy === 'kill' ? 'Working…' : st?.armed ? 'DISARM + KILL SWITCH · no trades today' : 'KILL SWITCH · no trades today'}
@@ -475,6 +482,7 @@ export default function AlgoLivePage() {
                 )}
               </div>
               {liveMsg && <p className="text-[11px] text-ink-2">{liveMsg}</p>}
+              {tp2 && !best50 && obMsg && <p className="text-[11px] text-ink-2">{obMsg}</p>}
               {killOn && <p className="text-xs font-bold text-data-red-text">Kill switch ON at Dhan: no order can go through on your account today.</p>}
               {killMsg && <p className="text-xs font-bold text-data-red-text">{killMsg}</p>}
               {wide ? (
@@ -534,7 +542,7 @@ export default function AlgoLivePage() {
                 <div className="mt-2 space-y-1.5 rounded-lg border border-line px-3 py-2">
                   {best50
                     ? <p className="text-xs text-ink-2"><b>TP2&apos;s best {best50.length}</b>, ranked at {st.dayListAt ? clock(st.dayListAt) : '09:25'} from {st.dayList!.filter((x) => x.rank !== null).length} stocks: only these may trade today. With this page and an Order Book tab open they go to the Order Book by themselves; Record in Order Book does it by hand.</p>
-                    : <p className="text-xs text-ink-3">TP2&apos;s best 50 are ranked at 09:25 (it needs today&apos;s open) and show here, ready for the Order Book. Until then nothing may trade.</p>}
+                    : <p className="text-xs text-ink-3">TP2&apos;s best 50 are ranked at 09:25 (it needs today&apos;s open) and then go by themselves to an open Order Book tab (list replaced, recording): open it with Open Order Book under 2 · Armed?. Until then nothing may trade.</p>}
                   {best50 && recordBox}
                 </div>
               )}
