@@ -36,3 +36,19 @@ test('start live recording: a running Live session is left alone; else yesterday
   assert.ok(al.includes('window.open(LIVE_URL, \'_blank\')'));
   assert.ok(al.includes('if (h?.recording && !window.confirm(`Order Book is already recording'), 'a recording Order Book is never replaced without asking');
 });
+
+test('Algo Live: the newest close shows unless one was picked since; TP2\'s Order Book box sits with its best 50 at 09:25', () => {
+  const al = readFileSync('app/algo/live/page.tsx', 'utf8');
+  assert.ok(al.includes('const shown = view && view.latest === latest && st?.ticks[String(view.slot)] ? view.slot : latest;'));
+  assert.ok(!al.includes("{ slot: k }); setView(k); }"), 'running a close does not pin it');
+  assert.ok(al.includes('const recordSyms = tp2 ? best50 ?? [] : snap?.record ?? [];'), 'TP2 records only its best 50');
+  const box = al.indexOf('{best50 && recordBox}'), closes = al.indexOf('title="3 · The closes"');
+  assert.ok(box > closes, 'TP2\'s box is in the closes card');
+});
+
+test('TP2: at 09:25 the best 50 go to an open Order Book tab by themselves, once a day', () => {
+  const al = readFileSync('app/algo/live/page.tsx', 'utf8');
+  assert.ok(al.includes('const flag = `algoLive.autoRecord.${today0}`;') && al.includes('localStorage.getItem(flag) === best50Key'), 'once a day for the same list');
+  const auto = al.slice(al.indexOf('const flag = `algoLive.autoRecord'), al.indexOf('const recordBox = ('));
+  assert.ok(auto.includes("type: 'record'") && !auto.includes('window.open') && !auto.includes('window.confirm'), 'no popup without a click, no question');
+});
