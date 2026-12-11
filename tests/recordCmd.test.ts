@@ -45,3 +45,10 @@ test('Algo Live: the newest close shows unless one was picked since; TP2\'s Orde
   const box = al.indexOf('{best50 && recordBox}'), closes = al.indexOf('title="3 · The closes"');
   assert.ok(box > closes, 'TP2\'s box is in the closes card');
 });
+
+test('TP2: at 09:25 the best 50 go to an open Order Book tab by themselves, once a day', () => {
+  const al = readFileSync('app/algo/live/page.tsx', 'utf8');
+  assert.ok(al.includes('const flag = `algoLive.autoRecord.${today0}`;') && al.includes('localStorage.getItem(flag) === best50Key'), 'once a day for the same list');
+  const auto = al.slice(al.indexOf('const flag = `algoLive.autoRecord'), al.indexOf('const recordBox = ('));
+  assert.ok(auto.includes("type: 'record'") && !auto.includes('window.open') && !auto.includes('window.confirm'), 'no popup without a click, no question');
+});

@@ -292,6 +292,30 @@ export default function AlgoLivePage() {
       setLiveMsg('Opened the Live page in a new tab: it clears yesterday\'s logs and starts recording once it has loaded (keep that tab open).');
     }
   };
+  // (TP2) at 09:25, when the best 50 are ranked, they go to the open Order Book tab by themselves (once a day, from this page):
+  // replacing the morning list is the point, so no question; with no Order Book tab open a new one cannot be opened without
+  // a click (browsers block it), so the page says so and the button does it
+  const best50Key = best50?.join(',') ?? '';
+  const today0 = st?.date ?? '';
+  useEffect(() => {
+    if (!tp2 || !best50Key || !today0) return;
+    const flag = `algoLive.autoRecord.${today0}`;
+    try { if (localStorage.getItem(flag) === best50Key) return; } catch { /* no storage: may send again on reload, harmless */ }
+    const started = Date.now();
+    const id = setInterval(() => {
+      const to = pickTab(heard.current, Date.now());
+      if (to && chRef.current) {
+        chRef.current.postMessage({ type: 'record', id: Math.random().toString(36).slice(2), to, symbols: best50Key.split(',') } satisfies RecordMsg);
+        try { localStorage.setItem(flag, best50Key); } catch { /* ignore */ }
+        setObMsg(`${clock(Date.now())}: TP2's best 50 sent to the Order Book by themselves (its list replaced, recording).`);
+        clearInterval(id);
+      } else if (Date.now() - started > 6000) {
+        setObMsg('TP2\'s best 50 are ready, but no Order Book tab is open: press Record in Order Book (a new tab cannot be opened without a click).');
+        clearInterval(id);
+      }
+    }, 2000);
+    return () => clearInterval(id);
+  }, [tp2, best50Key, today0]);
   const recordBox = (
     <>
       <div className="flex items-start gap-2">
@@ -509,7 +533,7 @@ export default function AlgoLivePage() {
               {tp2 && !otherList && !!st?.listAt && (
                 <div className="mt-2 space-y-1.5 rounded-lg border border-line px-3 py-2">
                   {best50
-                    ? <p className="text-xs text-ink-2"><b>TP2&apos;s best {best50.length}</b>, ranked at {st.dayListAt ? clock(st.dayListAt) : '09:25'} from {st.dayList!.filter((x) => x.rank !== null).length} stocks: only these may trade today. Record in Order Book replaces its list and starts recording.</p>
+                    ? <p className="text-xs text-ink-2"><b>TP2&apos;s best {best50.length}</b>, ranked at {st.dayListAt ? clock(st.dayListAt) : '09:25'} from {st.dayList!.filter((x) => x.rank !== null).length} stocks: only these may trade today. With this page and an Order Book tab open they go to the Order Book by themselves; Record in Order Book does it by hand.</p>
                     : <p className="text-xs text-ink-3">TP2&apos;s best 50 are ranked at 09:25 (it needs today&apos;s open) and show here, ready for the Order Book. Until then nothing may trade.</p>}
                   {best50 && recordBox}
                 </div>
