@@ -1,6 +1,6 @@
 import { after, NextResponse } from 'next/server';
 import { errorResponse, guard } from '@/lib/live/guard';
-import { istNow, listInputOf, loadModelOf, loadSettings, loadState, scoreAt, SHORTLIST_SLOT, slotTime } from '@/lib/algoLive/engine';
+import { istNow, listInputOf, loadModelOf, tradedModel, loadSettings, loadState, scoreAt, SHORTLIST_SLOT, slotTime } from '@/lib/algoLive/engine';
 import { closeMsOf, decideClose, decidedTick } from '@/lib/algoLive/close';
 import { ScalerError } from '@/lib/algoLive/scaler';
 import { liveStore } from '@/lib/algoLive/store';
@@ -24,7 +24,7 @@ export async function POST(req: Request) {
   const now = istNow();
   try {
     const settings = await loadSettings(liveStore);
-    const model = await loadModelOf(liveStore, settings.version);
+    const model = tradedModel(await loadModelOf(liveStore, settings.version), settings); // TP2: its switched cap and that cap's bar
     const wf = settings.version === 'wide' ? '"Algo Live model (wide)"' : settings.version === 'w' ? '"Algo Live model (TP2)"' : '"Algo Live model"';
     if (!model) return NextResponse.json({ error: 'NO_MODEL', message: `No live model in S3 yet: run the ${wf} workflow on GitHub.` }, { status: 409 });
     const trading = k >= model.rules.firstSlot && k <= model.rules.lastSlot && k % 10 === 0;

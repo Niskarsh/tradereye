@@ -144,7 +144,7 @@ test('algo live wide: settings default to the narrow model; each version has its
   const mem = new Map<string, Buffer>();
   const store = { get: async (k: string) => mem.get(k), put: async (k: string, b: Buffer) => { mem.set(k, b); } };
   const s = await loadSettings(store as never);
-  assert.deepEqual(s, { riskInr: 300, version: 'narrow', positionInr: POSITION_DEFAULT });
+  assert.deepEqual(s, { riskInr: 300, version: 'narrow', positionInr: POSITION_DEFAULT, tp2Cap: 2 });
   mem.set('setups/live/settings.json', Buffer.from(JSON.stringify({ riskInr: 400, version: 'wide', positionInr: 5 })));
   const w = await loadSettings(store as never);
   assert.equal(w.version, 'wide'); assert.equal(w.riskInr, 400); assert.equal(w.positionInr, POSITION_DEFAULT, 'out of range: the default');

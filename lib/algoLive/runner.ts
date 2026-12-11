@@ -5,7 +5,7 @@ import { getJson, putJson } from '../setups/store';
 import { saveCloseFacts } from '../chart/algo';
 import { closeMsOf, decideClose } from './close';
 import {
-  istNow, listInputOf, loadModelOf, loadSettings, loadState, NIFTY, note, saveState, scoreFrom, slotTime, stockKey,
+  istNow, listInputOf, loadModelOf, tradedModel, loadSettings, loadState, NIFTY, note, saveState, scoreFrom, slotTime, stockKey,
   type ListItem, type Settings, type StockPrep,
 } from './engine';
 import { feedKey, mergeBars, MinuteBars, parityOf, parseFeedQuotes, type ParityStock } from './liveBars';
@@ -268,7 +268,8 @@ async function runClose(d: Day, k: number, closeMs: number): Promise<void> {
   // read before the close; whatever is missing (a slow S3, an engine started at the last second) is read now
   const pre = d.prefetch.get(k);
   if (pre?.ready) await Promise.race([pre.ready, new Promise((r) => setTimeout(r, 200))]);
-  const [settings, model] = await Promise.all([pre?.settings ?? loadSettings(liveStore), pre?.model ?? loadModelOf(liveStore, (d.version as Settings['version']))]);
+  const [settings, model0] = await Promise.all([pre?.settings ?? loadSettings(liveStore), pre?.model ?? loadModelOf(liveStore, (d.version as Settings['version']))]);
+  const model = tradedModel(model0, settings); // TP2: its switched cap and that cap's bar
   if (!model) { await note2(d, `${slotTime(k)}: no live model`); return; }
   if (model.month !== d.date.slice(0, 7)) { await note2(d, `${slotTime(k)}: the live model is for ${model.month}: make this month's`); return; }
   if (settings.version !== d.version) { await note2(d, `${slotTime(k)}: Algo Live was switched to ${settings.version}: make the day list again`); return; }

@@ -30,6 +30,9 @@ export interface LiveModel {
   universe?: 'narrow' | 'wide' | 'w';
   /** (TP2) the list model: its facts (lib/algoLive/dailyList.ts), the trees, how many of the day's best may trade, and parity
    *  rows (the facts as Python worked them out, with sklearn's score) */
+  /** (TP2, from Dec 2026) the same trees with a bar for each cap the page can switch to (iteration 28: 4 a day passed);
+   *  the top-level threshold / standAside / valTrades / valR are the default cap's (rules.cap, 2) */
+  caps?: Record<string, { threshold: number | null; standAside: boolean; valTrades: number; valR: number | null }>;
   list?: { top: number; features: string[]; train: [string, string] | null; models: { baseline: number; trees: Tree[] }[];
     parity: { rows: (number | null)[][]; pred: number[]; days: string[]; syms: string[]; worst: number } };
   /** (wide model) the market gate: its rule, the market's 20-day move per day to the data's end, and which of those were hot */
@@ -42,6 +45,19 @@ export const MODEL_KEY = 'setups/live/model.json.gz';
 /** the wide model (scripts/ml_live_wide.py, workflow "Algo Live model (wide)"), traded only when the page is switched to it */
 export const WIDE_MODEL_KEY = 'setups/live/model-wide.json.gz';
 /** where every month's models are kept, per version */
+/** TP2's trades a day the page can switch between (Settings.tp2Cap): 2 as tested in iteration 26, 4 as iteration 28 */
+export const TP2_CAPS = [2, 4] as const;
+export type Tp2Cap = (typeof TP2_CAPS)[number];
+/**
+ * The model as traded at `cap` trades a day: its cap and that cap's bar (chosen on the same 3 months with that cap). A model
+ * without bars per cap (narrow, wide, or a TP2 model made before this) is returned as it is.
+ */
+export function applyCap<M extends Pick<LiveModel, 'caps' | 'rules' | 'threshold' | 'standAside' | 'valTrades' | 'valR'>>(m: M, cap: number): M {
+  const c = m.caps?.[String(cap)];
+  if (!c) return m;
+  return { ...m, rules: { ...m.rules, cap }, threshold: c.threshold, standAside: c.standAside, valTrades: c.valTrades, valR: c.valR };
+}
+
 /** the TP2 model (iteration 26's pick: scripts/ml_live_w.py, workflow "Algo Live model (TP2)"), traded only when the page is switched to it */
 export const W_MODEL_KEY = 'setups/live/model-w.json.gz';
 export const MODELS_PREFIX = { narrow: 'setups/live/models/', wide: 'setups/live/models-wide/', w: 'setups/live/models-w/' } as const;
