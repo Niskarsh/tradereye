@@ -1,0 +1,138 @@
+# Algo Lab iteration 28: TP2 (W on the day's best 50, 2R target) at 2, 3 and 4 trades a day (scripts/ml_iter28.py).
+# The data is already built: Algo Lab iteration 26's own files ("grid-i26" / "daily-i26") or, once those are gone, the
+# backtest's TP2 dataset ("grid-tp2" / "daily-tp2", My Setups → Re-run). No Dhan token: it may run at any hour and alongside
+# any other run. Started only by the Run button on Algo Lab. Research only: its result goes only to the iteration ledger.
+#
+# The repo is public, so this log is public: the jobs print progress only.
+name: Algo Lab iteration 28
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run id (set by tradereye's Run button)
+        required: true
+        type: string
+
+concurrency:
+  group: algo-lab-28
+  cancel-in-progress: false
+
+permissions:
+  contents: write  # only to tag the code of this iteration
+  actions: read    # to read the dataset files of an earlier run
+
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      run: ${{ steps.src.outputs.run }}
+      grid: ${{ steps.src.outputs.grid }}
+      daily: ${{ steps.src.outputs.daily }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Find the dataset
+        id: src
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          has() { gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$1/artifacts" --jq "[.artifacts[] | select((.name==\"$2\" or .name==\"$3\") and .expired==false)] | length"; }
+          for r in $(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/algo-lab-26.yml/runs?status=completed&per_page=10" --jq '.workflow_runs[].id'); do
+            if [ "$(has "$r" grid-i26 daily-i26)" = "2" ]; then echo "run=$r" >> "$GITHUB_OUTPUT"; echo "grid=grid-i26" >> "$GITHUB_OUTPUT"; echo "daily=daily-i26" >> "$GITHUB_OUTPUT"; echo "dataset from Algo Lab iteration 26 run $r"; exit 0; fi
+          done
+          for r in $(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/setups-backtest.yml/runs?status=completed&per_page=10" --jq '.workflow_runs[].id'); do
+            if [ "$(has "$r" grid-tp2 daily-tp2)" = "2" ]; then echo "run=$r" >> "$GITHUB_OUTPUT"; echo "grid=grid-tp2" >> "$GITHUB_OUTPUT"; echo "daily=daily-tp2" >> "$GITHUB_OUTPUT"; echo "dataset from backtest run $r"; exit 0; fi
+          done
+          echo "::error title=No dataset::No run still has the TP2 dataset: press Re-run on My Setups (or Run on iteration 26) first." && exit 1
+      - name: Progress
+        run: |
+          npx --yes tsx@4 scripts/ml-iter28-status.ts "Training the models at 2, 3 and 4 a day (dataset done: already built, no Dhan; 5 draws, about an hour)"
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_S3_BUCKET_NAME: ${{ secrets.S3_BUCKET }}
+
+  models:
+    needs: data
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [main, seed2, seed3, seed4, seed5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.data.outputs.grid }}
+          path: ml-data
+          run-id: ${{ needs.data.outputs.run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.data.outputs.daily }}
+          path: ml-data
+          run-id: ${{ needs.data.outputs.run }}
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet numpy pandas scikit-learn
+      - name: Walk-forward at 2, 3 and 4 a day (${{ matrix.shard }})
+        run: python scripts/ml_iter28.py ml-data ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: i28-${{ matrix.shard }}
+          path: ml-data/i28-${{ matrix.shard }}.json
+          retention-days: 7
+
+  finish:
+    needs: [data, models]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: i28-*
+          path: ml-data
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet numpy pandas scikit-learn
+      - name: The rule
+        continue-on-error: true
+        run: python scripts/ml_iter28.py ml-data merge
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: File the result
+        run: npx --yes tsx@4 scripts/ml-iter28-upload.ts
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_S3_BUCKET_NAME: ${{ secrets.S3_BUCKET }}
+          ML_DIR: ml-data
+      - name: Tag the code of this iteration
+        if: ${{ success() }}
+        continue-on-error: true
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          git tag "algo-iter-28-${RUN_ID}" "$GITHUB_SHA"
+          git push origin "algo-iter-28-${RUN_ID}"
