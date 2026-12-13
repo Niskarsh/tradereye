@@ -5,6 +5,7 @@ import { Card, pct, rr } from '@/components/setups/parts';
 import { Iter17Card, type Iter17 } from '@/components/algo/Iter17Card';
 import { Iter18Card, type Iter18 } from '@/components/algo/Iter18Card';
 import { RunIterationCard } from '@/components/algo/RunIterationCard';
+import { iterLabel, iterName } from '@/lib/ml/iterNames';
 import { Iter19Card, type Iter19 } from '@/components/algo/Iter19Card';
 import { Iter20Card } from '@/components/algo/Iter20Card';
 import type { Iter20 } from '@/lib/ml/iter20';
@@ -452,7 +453,7 @@ function History({ history, active, viewing, open }: { history: Head[]; active: 
                   <button className="text-left underline decoration-dotted" onClick={() => open(h.runId)}>
                     {h.iteration}{h.iteration === active && <span className="ml-1 rounded bg-data-green/15 px-1 text-[9px] font-black uppercase tracking-widest text-data-green">Live</span>}
                   </button>
-                )}</td>
+                )}{i === 0 && iterName(h.iteration, h.runId) && <span className="block min-w-[160px] max-w-[220px] text-[10px] font-normal text-ink-3">{iterName(h.iteration, h.runId)}</span>}</td>
                 <td className="px-2 py-1.5 font-sans text-ink-3">{i === 0 ? <>{new Date(h.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} {codeLink(h.code)}</> : ''}</td>
                 <td className="px-2 py-1.5 font-sans">{l.name}</td>
                 <td className={TH}>{l.n}</td>
@@ -659,7 +660,7 @@ function Picker({ history, live, ml, run, open }: { history: Head[]; live: Live 
         {!viewing && <option value="">Loading…</option>}
         {history.map((h) => (
           <option key={h.runId} value={h.runId}>
-            {`Iteration ${h.iteration} · run ${dayMon(h.createdAt)}${h.iteration === live?.iteration ? ' · ALGO LIVE' : ''}${h.runId === latest ? ' · latest' : ''}`}
+            {`${iterLabel(h.iteration, h.runId)} · run ${dayMon(h.createdAt)}${h.iteration === live?.iteration ? ' · ALGO LIVE' : ''}${h.runId === latest ? ' · latest' : ''}`}
           </option>
         ))}
       </select>
@@ -898,7 +899,7 @@ export default function AlgoPage() {
         {ml === null && <Card title="No results yet" sub="Made by the backtest run: press Re-run on My Analysis → My Setups. The model step adds about an hour after the backtest."><span /></Card>}
         {ml && ml.v === 3 && ml.iter29 && (
           <>
-            <Card title={`Iteration ${ml.iteration}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
+            <Card title={`${iterLabel(ml.iteration, ml.runId)}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
               <ul className="list-disc space-y-1 pl-4 text-xs text-ink-2">{(ml.changes ?? []).map((c) => <li key={c}>{c}</li>)}</ul>
               {ml.code && <p className="mt-1 text-[11px] text-ink-3">Code version {codeLink(ml.code)} (also tagged algo-iter-{ml.iteration}-{ml.runId} on GitHub).</p>}
             </Card>
@@ -907,7 +908,7 @@ export default function AlgoPage() {
         )}
         {ml && ml.v === 3 && ml.iter28 && (
           <>
-            <Card title={`Iteration ${ml.iteration}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
+            <Card title={`${iterLabel(ml.iteration, ml.runId)}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
               <ul className="list-disc space-y-1 pl-4 text-xs text-ink-2">{(ml.changes ?? []).map((c) => <li key={c}>{c}</li>)}</ul>
               {ml.code && <p className="mt-1 text-[11px] text-ink-3">Code version {codeLink(ml.code)} (also tagged algo-iter-{ml.iteration}-{ml.runId} on GitHub).</p>}
             </Card>
@@ -916,7 +917,7 @@ export default function AlgoPage() {
         )}
         {ml && ml.v === 3 && ml.iter27 && (
           <>
-            <Card title={`Iteration ${ml.iteration}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
+            <Card title={`${iterLabel(ml.iteration, ml.runId)}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
               <ul className="list-disc space-y-1 pl-4 text-xs text-ink-2">{(ml.changes ?? []).map((c) => <li key={c}>{c}</li>)}</ul>
               {ml.code && <p className="mt-1 text-[11px] text-ink-3">Code version {codeLink(ml.code)} (also tagged algo-iter-{ml.iteration}-{ml.runId} on GitHub).</p>}
             </Card>
@@ -925,7 +926,7 @@ export default function AlgoPage() {
         )}
         {ml && ml.v === 3 && ml.iter26 && (
           <>
-            <Card title={`Iteration ${ml.iteration}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
+            <Card title={`${iterLabel(ml.iteration, ml.runId)}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
               <ul className="list-disc space-y-1 pl-4 text-xs text-ink-2">{(ml.changes ?? []).map((c) => <li key={c}>{c}</li>)}</ul>
               {ml.code && <p className="mt-1 text-[11px] text-ink-3">Code version {codeLink(ml.code)} (also tagged algo-iter-{ml.iteration}-{ml.runId} on GitHub).</p>}
             </Card>
@@ -934,7 +935,7 @@ export default function AlgoPage() {
         )}
         {ml && ml.v === 3 && ml.iter25 && (
           <>
-            <Card title={`Iteration ${ml.iteration}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
+            <Card title={`${iterLabel(ml.iteration, ml.runId)}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
               <ul className="list-disc space-y-1 pl-4 text-xs text-ink-2">{(ml.changes ?? []).map((c) => <li key={c}>{c}</li>)}</ul>
               {ml.code && <p className="mt-1 text-[11px] text-ink-3">Code version {codeLink(ml.code)} (also tagged algo-iter-{ml.iteration}-{ml.runId} on GitHub).</p>}
             </Card>
@@ -943,7 +944,7 @@ export default function AlgoPage() {
         )}
         {ml && ml.v === 3 && ml.iter24 && (
           <>
-            <Card title={`Iteration ${ml.iteration}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
+            <Card title={`${iterLabel(ml.iteration, ml.runId)}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
               <ul className="list-disc space-y-1 pl-4 text-xs text-ink-2">{(ml.changes ?? []).map((c) => <li key={c}>{c}</li>)}</ul>
               {ml.code && <p className="mt-1 text-[11px] text-ink-3">Code version {codeLink(ml.code)} (also tagged algo-iter-{ml.iteration}-{ml.runId} on GitHub).</p>}
             </Card>
@@ -952,7 +953,7 @@ export default function AlgoPage() {
         )}
         {ml && ml.v === 3 && ml.iter23 && (
           <>
-            <Card title={`Iteration ${ml.iteration}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
+            <Card title={`${iterLabel(ml.iteration, ml.runId)}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
               <ul className="list-disc space-y-1 pl-4 text-xs text-ink-2">{(ml.changes ?? []).map((c) => <li key={c}>{c}</li>)}</ul>
               {ml.code && <p className="mt-1 text-[11px] text-ink-3">Code version {codeLink(ml.code)} (also tagged algo-iter-{ml.iteration}-{ml.runId} on GitHub).</p>}
             </Card>
@@ -961,7 +962,7 @@ export default function AlgoPage() {
         )}
         {ml && ml.v === 3 && ml.iter22 && (
           <>
-            <Card title={`Iteration ${ml.iteration}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
+            <Card title={`${iterLabel(ml.iteration, ml.runId)}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
               <ul className="list-disc space-y-1 pl-4 text-xs text-ink-2">{(ml.changes ?? []).map((c) => <li key={c}>{c}</li>)}</ul>
               {ml.code && <p className="mt-1 text-[11px] text-ink-3">Code version {codeLink(ml.code)} (also tagged algo-iter-{ml.iteration}-{ml.runId} on GitHub).</p>}
             </Card>
@@ -970,7 +971,7 @@ export default function AlgoPage() {
         )}
         {ml && ml.v === 3 && ml.iter21 && (
           <>
-            <Card title={`Iteration ${ml.iteration}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
+            <Card title={`${iterLabel(ml.iteration, ml.runId)}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
               <ul className="list-disc space-y-1 pl-4 text-xs text-ink-2">{(ml.changes ?? []).map((c) => <li key={c}>{c}</li>)}</ul>
               {ml.code && <p className="mt-1 text-[11px] text-ink-3">Code version {codeLink(ml.code)} (also tagged algo-iter-{ml.iteration}-{ml.runId} on GitHub).</p>}
             </Card>
@@ -979,7 +980,7 @@ export default function AlgoPage() {
         )}
         {ml && ml.v === 3 && ml.iter20 && (
           <>
-            <Card title={`Iteration ${ml.iteration}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
+            <Card title={`${iterLabel(ml.iteration, ml.runId)}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks`}>
               <ul className="list-disc space-y-1 pl-4 text-xs text-ink-2">{(ml.changes ?? []).map((c) => <li key={c}>{c}</li>)}</ul>
               {ml.code && <p className="mt-1 text-[11px] text-ink-3">Code version {codeLink(ml.code)} (also tagged algo-iter-{ml.iteration}-{ml.runId} on GitHub).</p>}
             </Card>
@@ -988,7 +989,7 @@ export default function AlgoPage() {
         )}
         {ml && ml.v === 3 && ml.iter19 && (
           <>
-            <Card title={`Iteration ${ml.iteration}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks · daily candles`}>
+            <Card title={`${iterLabel(ml.iteration, ml.runId)}: what changed`} sub={`${ml.period ? `${fmtDate(ml.period.from)} – ${fmtDate(ml.period.to)} · ` : ''}${ml.stocks ?? '–'} stocks · daily candles`}>
               <ul className="list-disc space-y-1 pl-4 text-xs text-ink-2">{(ml.changes ?? []).map((c) => <li key={c}>{c}</li>)}</ul>
               {ml.code && <p className="mt-1 text-[11px] text-ink-3">Code version {codeLink(ml.code)} (also tagged algo-iter-{ml.iteration}-{ml.runId} on GitHub).</p>}
             </Card>

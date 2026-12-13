@@ -3,6 +3,7 @@ import { getChunk, putChunk } from '@/lib/book/s3';
 import { INDEX_KEY, ML_LEDGER_KEY, getJson, mlIterKey, mlKey, type RunIndexItem } from '@/lib/setups/store';
 import type { LedgerEntry } from '@/lib/ml/ledger';
 import { mlToMarkdown, type ExportMl } from '@/lib/ml/exportMd';
+import { iterLabel } from '@/lib/ml/iterNames';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -56,7 +57,7 @@ export async function GET(req: Request) {
     const head = [
       `# Algo Lab — every iteration (${all.length} runs, exported ${today})`,
       '',
-      ...all.map((x) => `- Iteration ${x.iteration} · run ${x.runId}${x.createdAt ? ` · ${new Date(x.createdAt).toISOString().slice(0, 10)}` : ''}`),
+      ...all.map((x) => `- ${iterLabel(x.iteration, x.runId)} · run ${x.runId}${x.createdAt ? ` · ${new Date(x.createdAt).toISOString().slice(0, 10)}` : ''}`),
     ].join('\n');
     const body = [head, ...all.map((x) => x.md)].join('\n\n---\n\n');
     return new Response(body, {
