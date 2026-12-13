@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DhanError, parseScripMaster, SCRIP_MASTER_URL, type Candles, type DhanClient } from '../dhan';
+import { DhanError, parseMtfLeverage, parseScripMaster, SCRIP_MASTER_DETAILED_URL, SCRIP_MASTER_URL, type Candles, type DhanClient } from '../dhan';
 import { joinCandles } from '../candles/store';
 import { cachedDaily } from '../candles/dailyCache';
 import { getJson, mlIterKey, ML_LEDGER_KEY, putJson, type RunStatus, type Store } from '../setups/store';
@@ -37,6 +37,10 @@ export interface I19Deps {
   minGapMs?: number;
   concurrency?: number;
   onlySymbols?: string[];
+  /** iteration 29: also read Dhan's MTF list into daily.json ("mtf": symbol -> leverage; null when it could not be read) */
+  mtf?: boolean;
+  /** the status line once the candles are written (default: iteration 19's) */
+  donePhase?: string;
   override?: boolean;
   /** NSE's results calendar (skipped in tests) */
   results?: boolean;
@@ -197,9 +201,21 @@ export async function runIter19Data(runId: string, startedAt: number, deps: I19D
       notes.results = { ok: true, stocks: Object.keys(results).length, meetings: Object.values(results).reduce((a, d) => a + d.length, 0) };
     } catch (e) { notes.results = { ok: false, error: (e as Error).message }; }
   }
+  // iteration 29: which of these stocks Dhan funds on MTF today, and at what leverage (symbol -> leverage)
+  let mtf: Record<string, number> | null | undefined;
+  if (deps.mtf) {
+    try {
+      const lev = parseMtfLeverage(await deps.fetchText(SCRIP_MASTER_DETAILED_URL));
+      const idOf = new Map(universe.map((u) => [u.symbol, u.securityId]));
+      const funded: Record<string, number> = Object.fromEntries(symbols.map((s) => [s, lev.get(idOf.get(s) ?? '') ?? 0] as const).filter(([, x]) => x > 1));
+      if (!Object.keys(funded).length) throw new Error('Dhan\'s MTF list matched none of the stocks.');
+      mtf = funded;
+      notes.mtf = { ok: true, stocks: Object.keys(funded).length };
+    } catch (e) { mtf = null; notes.mtf = { ok: false, error: (e as Error).message }; }
+  }
   const live = await liveMonths(deps.store);
   notes.liveMonths = live.length;
-  writeFileSync(join(deps.dir, 'daily.json'), JSON.stringify({ v: 1, cols: DAILY_COLS, symbols, dates, nifty: niftyClose, results, liveMonths: live, notes }));
-  await putJson(deps.store, deps.statusKey ?? I19_STATUS_KEY, { runId, state: 'running', phase: `Testing 48 swing versions on ${symbols.length} stocks (about 2–3 hours)`, startedAt, updatedAt: now() } satisfies RunStatus);
+  writeFileSync(join(deps.dir, 'daily.json'), JSON.stringify({ v: 1, cols: DAILY_COLS, symbols, dates, nifty: niftyClose, results, liveMonths: live, notes, ...(mtf !== undefined ? { mtf } : {}) }));
+  await putJson(deps.store, deps.statusKey ?? I19_STATUS_KEY, { runId, state: 'running', phase: deps.donePhase ?? `Testing 48 swing versions on ${symbols.length} stocks (about 2–3 hours)`, startedAt, updatedAt: now() } satisfies RunStatus);
   return { stocks: symbols.length, days: dates.length, rows };
 }

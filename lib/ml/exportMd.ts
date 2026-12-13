@@ -8,6 +8,7 @@ import type { Iter25 } from './iter25Result';
 import type { Iter26 } from './iter26';
 import type { Iter27 } from './iter27';
 import type { Iter28 } from './iter28';
+import type { Iter29 } from './iter29Result';
 /**
  * One Algo Lab iteration as a Markdown file, for pasting into a chat with Claude: everything the Algo Lab page shows for
  * every version (not only the one open on screen). Built from the same JSON the page loads, so nothing new is fetched.
@@ -85,7 +86,7 @@ export interface ExportIter19 {
   intradayMissing?: string;
 }
 export interface ExportMl {
-  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; iter21?: Iter21; iter22?: Iter22; iter23?: Iter23; iter24?: Iter24; iter25?: Iter25; iter26?: Iter26; iter27?: Iter27; iter28?: Iter28; runId: string; code?: string | null; createdAt: number; changes?: string[];
+  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; iter21?: Iter21; iter22?: Iter22; iter23?: Iter23; iter24?: Iter24; iter25?: Iter25; iter26?: Iter26; iter27?: Iter27; iter28?: Iter28; iter29?: Iter29; runId: string; code?: string | null; createdAt: number; changes?: string[];
   period?: { from: string; to: string }; examFrom?: string; rows?: number; stocks?: number; days?: number; narrowStocks?: number;
   setup?: { maxPerDay?: number; maxPerSide?: number; riskInr?: number; trainMonths?: number; valMonths?: number };
   best?: string; locked?: string; strategies: Strat[];
@@ -461,7 +462,28 @@ function iter28Md(raw: ExportMl, x: Iter28): string {
   ].filter(Boolean).join('\n\n') + '\n';
 }
 
+/** iteration 29: iteration 25's multi-day pass at ₹20,000, cash first; MTF a comparison */
+function iter29Md(raw: ExportMl, it: Iter29): string {
+  const when = new Date(raw.createdAt).toISOString().slice(0, 16).replace('T', ' ');
+  const m = (b?: { perTrade: number; t: number; n: number; perMonth: number } | null) => (b && b.n ? `${inr(b.perTrade)}/trade (t ${f(b.t, 1)}, ${b.n}) · ${inr(b.perMonth)}/month` : '–');
+  const parts = [`# Algo Lab iteration ${raw.iteration} — run ${raw.runId}`, `- Run: ${when} UTC · code ${raw.code ?? '–'}`, '## What changed\n' + (raw.changes ?? []).map((c) => `- ${c}`).join('\n')];
+  const d = it.daily;
+  if (!d) return parts.concat(`## Result\n${it.dailyMissing ?? 'missing'}`).join('\n\n') + '\n';
+  parts.push(`## Verdict (rule fixed before the run; only cash can pass)\n**${d.verdict.outcome}**: ${d.verdict.message}`);
+  parts.push(`- Data: ${d.period?.from ?? '–'} to ${d.period?.to ?? '–'} · ${d.stocks ?? '–'} stocks · ${d.candidates.toLocaleString('en-IN')} liquid stock-days · MTF-funded stocks today: ${d.mtfStocks ?? 'list not read'} · periods: ${Object.entries(d.periods).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+  parts.push('## Every version and way to hold ₹20,000 (same entries)\n' + table(['id', 'Version', 'Way to hold ₹20,000', 'Decide', 'Exam', 'Untouched', 'Shadow', 'All', 'Worst drop', 'Worst month', 'Above random (decide)', 'Draws (decide ₹/trade)', 'Held', 'Rule'],
+    d.table.map((r) => [r.id, d.versions[r.version] ?? r.version, d.modes[r.mode] ?? r.mode, m(r.periods.dev.pyramid), m(r.periods.exam.pyramid), m(r.periods.untouched.pyramid), m(r.periods.shadow.pyramid), m(r.periods.all.pyramid),
+      `${inr(r.worstDrop)} (${f(r.worstDropPct, 0)}%)`, inr(r.periods.all.pyramid.worstMonth), `${inr(r.periods.dev.vsRandom.perTrade)} (t ${f(r.periods.dev.vsRandom.t, 1)})`,
+      Object.entries(r.draws).map(([k, v]) => `${k} ${inr(v)}`).join(', '), `${f(r.holdDays, 1)}d`, !r.cash ? (r.checks.every((c) => c.ok) ? 'meets (MTF, comparison)' : 'fail (MTF, comparison)') : r.pass ? 'PASS' : 'fail'])));
+  parts.push('## Are the adds needed? (with adds against full size at once, ₹ a month)\n' + table(['Version · way to hold', 'Decide: adds', 'full size', 'Exam: adds', 'full size', 'Untouched: adds', 'full size', 'Adds needed'],
+    Object.entries(d.adding).map(([k, a]) => [k, inr(a.dev.pyramid), inr(a.dev.fullSize), inr(a.exam.pyramid), inr(a.exam.fullSize), inr(a.untouched.pyramid), inr(a.untouched.fullSize), a.addsNeeded ? 'yes' : 'no'])));
+  parts.push('## The rule, version by version\n' + d.table.map((r) => `- **${r.id}** (${r.cash ? (r.pass ? 'PASS' : 'fail') : 'MTF, comparison'}): ${r.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}`).join('\n'));
+  for (const [k, rows] of Object.entries(d.details)) parts.push(`## The latest trades (${k})\n` + table(['Signal day', 'Stock', '₹', 'Days held'], rows));
+  return parts.join('\n\n') + '\n';
+}
+
 export function mlToMarkdown(raw: ExportMl): string {
+  if (raw.iter29) return iter29Md(raw, raw.iter29);
   if (raw.iter28) return iter28Md(raw, raw.iter28);
   if (raw.iter27) return iter27Md(raw, raw.iter27);
   if (raw.iter26) return iter26Md(raw, raw.iter26);
