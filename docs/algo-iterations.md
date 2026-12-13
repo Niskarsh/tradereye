@@ -49,6 +49,7 @@ target ¾, out by 15:15). "Earlier" is the months before May 2026; "exam" is May
 | 27 | How far TP2 (iteration 26's pick) scales: iteration 26's very C and TP2 trades ridden again from S3 out by 15:09 at ₹300, ₹1k, ₹3k, ₹10k, ₹30k and ₹50k risk, each with its own charges (`gridDay` `extraShorts` with `risk`), the square-root market impact of its order (1.25 × √(position ÷ turnover)) and the capital the day's positions need (5× margin). Rule: at a size, decide R a month ≥ 75% of ₹300's, above C at the same size in 4 of 5 draws, exam and untouched profitable; the largest passing size is the verdict. S3 only (no Dhan, no models); iteration 26's trades are kept in S3 (`setups/ml/iter26-trades.json.gz`) on its first run. | | | | | | | to run |
 | 28 | TP2 (iteration 26's pick) at 2 (control), 3 and 4 trades a day, first come first served: iteration 27 showed size stops helping past ₹10,000 risk. Same list, models and data as iteration 26 (its `grid-i26` / `daily-i26`, else the backtest's `grid-tp2` / `daily-tp2`): no Dhan, no dataset build. Rule: decide more R a month, +0.05R a trade, t 2+; more R a month in 4 of 5 draws; exam ≥ the control's; untouched profitable; deepest drop ≤ 1.5× the control's. | | | | | | | to run |
 | 29 | TP2 at 2 and at 4 a day, the order inside a close when more stocks clear the bar than there are free slots: by prediction (control, Algo Live today), by the morning list's rank, or a blend of both places. Only that order changes. Same data as iteration 28 (no Dhan). Rule per cap against by prediction at that cap: decide more R a month, +0.05R a trade, t 2+; more R a month in 4 of 5 draws; exam ≥ the control's; untouched profitable; deepest drop ≤ 1.25× the control's. | | | | | | | to run |
+| 30 | Iteration 25's multi-day pass (B with more room) confirmed without a loan: ₹20,000 cash one, two or three trades at a time; versions B, 1.5-unit trail, the same full size at once, 3-unit stop, both, both full size (same entries as 25). MTF only as a comparison: on the stocks Dhan funds today (detailed instrument list, MTF_LEVERAGE, capped at 4×) and iteration 25's 4× on all. Rule: 23's five checks plus worst drop ≤ ₹6,000; only cash passes. Own workflow (algo-lab-30.yml) | | | | | | | to run |
 
 Iterations 5–6 shorts (reversal: fading a failed morning pop): mostly at 09:35, in volatile stocks that ran up over 5 and 20 days, made the day's high in
 the first 20 minutes and are already 1.6 ATR below it.
@@ -145,3 +146,8 @@ iteration 26's last finished run (its `i26-<draw>.json` files, kept 2 days), rid
 `extraShorts` (1R / 2R target, last exit 15:15 and 15:09; `lib/ml/iter26Exit.ts`), checks that the 15:15 redo matches the
 run, and applies iteration 26's rule to TP2-1509 vs C-1509 (`scripts/ml_iter26_exit.py`). No Dhan token, no models; filed as
 an iteration 26 result.
+
+Iteration 30 (research only; `.github/workflows/algo-lab-30.yml`): the daily data job (`scripts/ml-swing-data.ts`, STATUS=iter30,
+through the S3 daily copy) also reads Dhan's detailed instrument list into `daily.json` (`mtf`: symbol -> leverage; null if
+unreadable) and ends with a "dataset done" status so other runs may start. `scripts/ml_iter30.py <dir>` runs the versions × ways
+to hold ₹20,000 on iteration 25's entries and applies the rule; `scripts/ml-iter30-upload.ts` files it.

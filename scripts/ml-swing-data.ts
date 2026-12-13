@@ -1,7 +1,7 @@
 /**
  * Algo Lab iteration 19, step 1 (.github/workflows/algo-lab-19.yml): daily candles for the swing test (lib/ml/swingJob.ts). The repo is
  * public, so this prints progress only, never the token.
- * Env: RUN_ID, ML_DIR, OVERRIDE, AWS_*, DHAN_CLIENT_ID (optional: the token must belong to this account), STATUS (iter20 / iter22 / iter23 / iter24 / iter25 / iter26 / tp2: the backtest's TP2 dataset for Algo Live),
+ * Env: RUN_ID, ML_DIR, OVERRIDE, AWS_*, DHAN_CLIENT_ID (optional: the token must belong to this account), STATUS (iter20 / iter22 / iter23 / iter24 / iter25 / iter26 / iter30 / tp2: the backtest's TP2 dataset for Algo Live),
  * HANDOFF_BANDS ('true' = a token copy for both intraday band jobs, 'narrow' / 'wide' = for that job only)
  */
 import { DhanClient, DhanError, clientIdFromToken } from '../lib/dhan';
@@ -15,10 +15,11 @@ import { I23_STATUS_KEY } from '../lib/ml/iter23Meta';
 import { I24_STATUS_KEY } from '../lib/ml/iter24Meta';
 import { I25_STATUS_KEY } from '../lib/ml/iter25Meta';
 import { I26_STATUS_KEY } from '../lib/ml/iter26Meta';
+import { I30_STATUS_KEY } from '../lib/ml/iter30Meta';
 import { TP2_DATA_STATUS_KEY } from '../lib/setups/tp2Data';
 
 /** STATUS=iter20: the same step for iteration 20 (its progress shows on iteration 20's card) */
-const STATUS_KEY = process.env.STATUS === 'iter20' ? I20_STATUS_KEY : process.env.STATUS === 'iter22' ? I22_STATUS_KEY : process.env.STATUS === 'iter23' ? I23_STATUS_KEY : process.env.STATUS === 'iter24' ? I24_STATUS_KEY : process.env.STATUS === 'iter25' ? I25_STATUS_KEY : process.env.STATUS === 'iter26' ? I26_STATUS_KEY : process.env.STATUS === 'tp2' ? TP2_DATA_STATUS_KEY : I19_STATUS_KEY;
+const STATUS_KEY = process.env.STATUS === 'iter20' ? I20_STATUS_KEY : process.env.STATUS === 'iter22' ? I22_STATUS_KEY : process.env.STATUS === 'iter23' ? I23_STATUS_KEY : process.env.STATUS === 'iter24' ? I24_STATUS_KEY : process.env.STATUS === 'iter25' ? I25_STATUS_KEY : process.env.STATUS === 'iter26' ? I26_STATUS_KEY : process.env.STATUS === 'iter30' ? I30_STATUS_KEY : process.env.STATUS === 'tp2' ? TP2_DATA_STATUS_KEY : I19_STATUS_KEY;
 
 const store = { get: getChunk, put: putChunk };
 
@@ -46,6 +47,7 @@ async function main() {
   const r = await runIter19Data(runId, startedAt, {
     store, dhan: new DhanClient({ token }), fetchText, fetchImpl: fetch, dir: process.env.ML_DIR ?? 'ml-data',
     override: process.env.OVERRIDE === 'true', log: (m) => console.log(m), statusKey: STATUS_KEY,
+    ...(process.env.STATUS === 'iter30' ? { mtf: true, donePhase: 'Daily candles done (dataset done): testing B at ₹20,000, cash and MTF (about 1 hour)' } : {}),
   });
   console.log(`done: ${r.stocks} stocks, ${r.days} sessions, ${r.rows} stock-days`);
 }
