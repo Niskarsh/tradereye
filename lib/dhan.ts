@@ -8,6 +8,8 @@ import { decodeJwt } from './live/time';
 
 export const DHAN_API = 'https://api.dhan.co/v2';
 export const SCRIP_MASTER_URL = 'https://images.dhan.co/api-data/api-scrip-master.csv';
+/** the detailed instrument list: also MTF_LEVERAGE (the MTF leverage Dhan gives an equity, 0 or empty = not funded) */
+export const SCRIP_MASTER_DETAILED_URL = 'https://images.dhan.co/api-data/api-scrip-master-detailed.csv';
 
 export class DhanError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -212,6 +214,27 @@ export function parseScripMaster(csv: string): Map<string, string> {
     map.set((f[iSym] ?? '').trim().toUpperCase(), (f[iId] ?? '').trim());
   }
   return map;
+}
+
+/** NSE equities Dhan funds on MTF, from the detailed list: security id -> leverage (only those above 1×) */
+export function parseMtfLeverage(csv: string): Map<string, number> {
+  const lines = csv.split(/\r?\n/).filter((l) => l.trim());
+  const out = new Map<string, number>();
+  if (lines.length < 2) return out;
+  const split = (line: string) => line.split(',').map((x) => x.trim().replace(/^"|"$/g, ''));
+  const head = split(lines[0]).map((h) => h.replace(/^\uFEFF/, ''));
+  const col = (n: string) => head.indexOf(n);
+  const iExch = col('EXCH_ID'), iSeg = col('SEGMENT'), iId = col('SECURITY_ID'), iInst = col('INSTRUMENT'), iLev = col('MTF_LEVERAGE');
+  if (iId < 0 || iLev < 0) throw new Error('Dhan\'s detailed instrument list has no SECURITY_ID / MTF_LEVERAGE column.');
+  for (const line of lines.slice(1)) {
+    const f = split(line);
+    if (iExch >= 0 && f[iExch] !== 'NSE') continue;
+    if (iSeg >= 0 && f[iSeg] !== 'E') continue;
+    if (iInst >= 0 && f[iInst] !== 'EQUITY') continue;
+    const lev = Number(f[iLev]);
+    if (Number.isFinite(lev) && lev > 1) out.set(f[iId], lev);
+  }
+  return out;
 }
 
 export async function lookupSecurityId(symbol: string, fetchImpl: typeof fetch = fetch): Promise<string | undefined> {

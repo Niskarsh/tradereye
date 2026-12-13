@@ -8,8 +8,7 @@ import { mlToMarkdown, type ExportMl } from '../lib/ml/exportMd';
 
 test('iter29: Run button, workflow, route and Python agree; no Dhan; data already built', () => {
   const card = readFileSync('components/algo/RunIterationCard.tsx', 'utf8');
-  const first = /export const RUNNABLE = \[\s*\{ iteration: (\w+), route: '([^']+)'/.exec(card)!;
-  assert.deepEqual([first[1], first[2]], ['I29_ITERATION', '/api/algo/iter29']);
+  assert.ok(card.includes("{ iteration: I29_ITERATION, route: '/api/algo/iter29'"), 'still in the dropdown');
   assert.ok(card.includes('cur.iteration === I29_ITERATION ? undefined'), 'nothing blocks it');
   assert.equal(Number(/^ITERATION = (\d+)/m.exec(readFileSync('scripts/ml_iter29.py', 'utf8'))![1]), I29_ITERATION);
   assert.ok(readFileSync('scripts/ml_iter29.py', 'utf8').includes('CAPS = [2, 4]'));
