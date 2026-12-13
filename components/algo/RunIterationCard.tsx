@@ -18,8 +18,9 @@ import { I26_ITERATION, I26_QUESTION } from '@/lib/ml/iter26Meta';
 import { I27_ITERATION, I27_QUESTION } from '@/lib/ml/iter27Meta';
 import { I28_ITERATION, I28_QUESTION } from '@/lib/ml/iter28Meta';
 import { I29_ITERATION, I29_QUESTION } from '@/lib/ml/iter29Meta';
+import { iterLabel } from '@/lib/ml/iterNames';
 
-/** Iterations the Run button can start, newest first. A new iteration goes at the top of this list. */
+/** Iterations the Run button can start, newest first. A new iteration goes at the top of this list, and its name in lib/ml/iterNames.ts. */
 export const RUNNABLE = [
   { iteration: I29_ITERATION, route: '/api/algo/iter29', question: I29_QUESTION },
   { iteration: I28_ITERATION, route: '/api/algo/iter28', question: I28_QUESTION },
@@ -104,7 +105,7 @@ export function RunIterationCard({ onDone }: { onDone: () => void }) {
   const training = alongside && !downloading ? others : [];
 
   return (
-    <Card title={`Run iteration ${cur.iteration}${latest ? '' : ' (older iteration)'}`} sub={`${cur.question} Research only: Algo Live keeps its model, its list and its orders.`}
+    <Card title={`Run ${iterLabel(cur.iteration)}${latest ? '' : ' (older iteration)'}`} sub={`${cur.question} Research only: Algo Live keeps its model, its list and its orders.`}
       right={<button onClick={() => start()} disabled={!token || starting || active || !!downloading} className="flex h-10 items-center gap-2 rounded-xl border border-brand-accent px-4 text-xs font-black text-brand-accent disabled:opacity-40">
         {(starting || active) && <Loader2 className="h-4 w-4 animate-spin" />}{active ? 'Running' : 'Run'}
       </button>}>
@@ -144,7 +145,7 @@ export function RunIterationCard({ onDone }: { onDone: () => void }) {
         <summary className="cursor-pointer select-none">Run an older iteration</summary>
         <select value={sel} onChange={(e) => { setSel(Number(e.target.value)); setErr(''); }} disabled={starting}
           className="mt-2 w-full rounded-lg border border-line bg-brand-bg px-3 py-2 text-xs text-ink sm:w-auto">
-          {RUNNABLE.map((r, i) => <option key={r.iteration} value={r.iteration}>Iteration {r.iteration}{i === 0 ? ' (newest)' : ''}{infos[r.iteration]?.active ? ' · running' : ''}</option>)}
+          {RUNNABLE.map((r, i) => <option key={r.iteration} value={r.iteration}>{iterLabel(r.iteration)}{i === 0 ? ' (newest)' : ''}{infos[r.iteration]?.active ? ' · running' : ''}</option>)}
         </select>
 
       </details>
