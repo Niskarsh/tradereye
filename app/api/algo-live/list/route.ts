@@ -2,12 +2,13 @@ import { NextResponse } from 'next/server';
 import { errorResponse, guard } from '@/lib/live/guard';
 import { candidates, gateFor, istNow, loadModelOf, loadSettings, loadState, makeDailyContext, MARKET_MOVE_KEY, note, recordList, saveState, screen, universeOf } from '@/lib/algoLive/engine';
 import { liveStore } from '@/lib/algoLive/store';
+import { saveTicks } from '@/lib/algoLive/ticks';
 import { getJson, putJson } from '@/lib/setups/store';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
-type Cand = { symbol: string; securityId: string };
+type Cand = { symbol: string; securityId: string; tick?: number };
 
 /**
  * The day list, in small steps the page drives (so no single call runs long):
@@ -29,7 +30,7 @@ export async function POST(req: Request) {
     if (body.phase === 'scan') {
       const { version } = await loadSettings(liveStore);
       const u = universeOf(version);
-      const c = await candidates(g.dhan, g.clientId, undefined, u);
+      const c = await candidates(g.dhan, g.clientId, undefined, u, (t) => saveTicks(liveStore, t).catch(() => undefined));
       await putJson(liveStore, key, c);
       const s = await loadState(liveStore, date);
       s.list = []; s.prepared = []; s.candidates = c.length; s.listAt = undefined; s.version = version; s.gate = undefined; s.dayList = undefined; s.dayListAt = undefined;

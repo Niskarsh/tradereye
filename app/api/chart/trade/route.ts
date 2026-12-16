@@ -4,6 +4,7 @@ import { scaler, ScalerError, type ScalerBook } from '@/lib/algoLive/scaler';
 import { tradePlan } from '@/lib/algoLive/levels';
 import { istNow, loadState } from '@/lib/algoLive/engine';
 import { liveStore } from '@/lib/algoLive/store';
+import { savedTick } from '@/lib/algoLive/ticks';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -34,7 +35,7 @@ export async function POST(req: Request) {
       case 'book': return NextResponse.json({ book: await scaler.book(g.token, sid) });
       case 'flatten': return NextResponse.json(await scaler.flatten(g.token, sid));
       case 'clearall': return NextResponse.json(await scaler.clearAll(g.token, sid));
-      case 'move': return NextResponse.json(await scaler.move(g.token, sid, String(b.id ?? ''), Number(b.price)));
+      case 'move': return NextResponse.json(await scaler.move(g.token, sid, String(b.id ?? ''), Number(b.price), await savedTick(liveStore, sid)));
       case 'cancel': return NextResponse.json(await scaler.cancel(g.token, sid, String(b.id ?? '')));
       case 'addstop': {
         // Algo Live's stop and target for this stock today (the order asked for, else its latest one that has them)
@@ -43,7 +44,7 @@ export async function POST(req: Request) {
         if (!o) return NextResponse.json({ error: 'NO_ALGO_STOP', message: `Algo Live has no stop for ${b.symbol ?? 'this stock'} today.` }, { status: 409 });
         if (b.which !== 'sl' && b.which !== 'tp') return NextResponse.json({ error: 'BAD_REQUEST', message: 'Say which: sl or tp.' }, { status: 400 });
         if (b.which === 'tp' && !(o.target > 0)) return NextResponse.json({ error: 'NO_ALGO_TARGET', message: `Algo Live has no target for ${o.symbol}.` }, { status: 409 });
-        return NextResponse.json({ ...(await scaler.addStop(g.token, sid, b.which === 'sl' ? o.stop : undefined, b.which === 'tp' ? o.target : undefined)), stop: o.stop, target: o.target });
+        return NextResponse.json({ ...(await scaler.addStop(g.token, sid, b.which === 'sl' ? o.stop : undefined, b.which === 'tp' ? o.target : undefined, o.tick ?? await savedTick(liveStore, sid))), stop: o.stop, target: o.target });
       }
       case 'breakeven': {
         const bk: ScalerBook = await scaler.book(g.token, sid);
@@ -53,11 +54,12 @@ export async function POST(req: Request) {
         if (!stops.length) return NextResponse.json({ error: 'NO_STOP', message: 'There is no stop order to move.', book: bk }, { status: 409 });
         // the stock's usual volume sets the slippage allowance; unknown = the thinnest band (the safest stop)
         const state = await loadState(liveStore, istNow().date).catch(() => undefined);
-        const avgVol = state?.list.find((x) => x.securityId === sid || x.symbol === b.symbol)?.avgVol;
+        const item = state?.list.find((x) => x.securityId === sid || x.symbol === b.symbol), avgVol = item?.avgVol;
+        const tick = item?.tick ?? await savedTick(liveStore, sid);
         const dir: 1 | -1 = p.netQty > 0 ? 1 : -1;
-        const price = tradePlan({ dir, entry: p.avgPrice, qty: Math.abs(p.netQty), avgVol }).moveStop;
+        const price = tradePlan({ dir, entry: p.avgPrice, qty: Math.abs(p.netQty), avgVol, tick }).moveStop;
         let last = bk;
-        for (const s of stops) last = (await scaler.move(g.token, sid, s.id, price)).book;
+        for (const s of stops) last = (await scaler.move(g.token, sid, s.id, price, tick)).book;
         return NextResponse.json({ price, book: last });
       }
       default: return NextResponse.json({ error: 'BAD_REQUEST', message: 'Unknown action.' }, { status: 400 });

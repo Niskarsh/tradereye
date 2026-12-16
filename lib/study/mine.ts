@@ -100,7 +100,7 @@ export interface MineInput {
 
 const LAST = 340, END = 345;
 /** a price on the NSE tick grid, rounded up (dir 1) or down (dir -1) */
-export const onTick = (px: number, dir: 1 | -1) => { const t = px / TICK; return Math.round((dir === 1 ? Math.ceil(t - 1e-9) : Math.floor(t + 1e-9)) * TICK * 100) / 100; };
+export const onTick = (px: number, dir: 1 | -1, tick = TICK) => { const t = px / tick; return Math.round((dir === 1 ? Math.ceil(t - 1e-9) : Math.floor(t + 1e-9)) * tick * 100) / 100; };
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 

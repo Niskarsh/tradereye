@@ -36,6 +36,10 @@ The strategy iteration 10 picked, traded with real money; from Dec 2026 the page
     the picks, the orders (`close.ts`, shared with the page's tick; a close is decided once).
   - The entry never chases (`NO_CHASE_ADR`): a LIMIT, immediate-or-cancel, a tenth of the usual daily range below the
     close. A short sells there or higher, or not at all; an unfilled entry frees its place.
+  - Prices are on the stock's own tick (`ticks.ts`, from 16 Dec 2026, when KANOHAR's entry at 935.35 was rejected): NSE
+    fixes it for a month from the last close of the month before, so a stock now at ₹935 can be on 0.10. The day list keeps
+    the coarser of Dhan's instrument list and NSE's rule on the month-end close; 0.05 stocks are untouched. A stop or target
+    the exchange still rejects is shown in red on the Orders card (trading-scaler's `BOT.md`, "Rejected stops and targets").
   - The log says how long after the close each order went out. After 11:05, **feed parity**: the feed's minutes against
     Dhan's own candles (`setups/live/<date>/feed-parity.json`, one line in the log). If the feed's minutes drift from
     Dhan's, the model is seeing slightly different data from what it learned on: check this line.
