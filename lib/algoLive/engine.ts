@@ -12,6 +12,7 @@ import { avgVolOf, gateToday, ret20dOf, turnoverOf, type GateToday } from './wid
 import { rankList, type DailyContext, type ListRank } from './dailyList';
 import { fetchResultsDays } from '../ml/iter17Data';
 import type { ScalerOrder, ScalerStatus } from './scaler';
+import { parseTicks, tickFor } from './ticks';
 
 /**
  * Algo Live: the day, step by step (driven by the Algo Live page; everything is saved in S3 under setups/live/<date>/).
@@ -47,7 +48,11 @@ export const MAX_LATE_MIN = 4;
 /** the order-book recorder watches at most this many stocks */
 export const RECORD_MAX = 50;
 
-export interface ListItem { symbol: string; securityId: string; prevClose: number; avgVol: number; ret20d?: number }
+export interface ListItem {
+  symbol: string; securityId: string; prevClose: number; avgVol: number; ret20d?: number;
+  /** (16 Dec 2026) its tick this month, only when coarser than 0.05 (lib/algoLive/ticks.ts) */
+  tick?: number;
+}
 export interface StockPrep { symbol: string; securityId: string; daily: Candles; history: Candles }
 export interface Scored {
   symbol: string; pred: number | null; price?: number; adr?: number; above: boolean; note?: string;
@@ -63,6 +68,8 @@ export interface OrderRec {
   correlationId: string; sentAt: number; orderId?: string; status: string; error?: string; avgPrice?: number;
   /** (8 Dec 2026) the entry's worst price: a LIMIT, immediate-or-cancel, NO_CHASE_ADR of the daily range below the close */
   limit?: number;
+  /** (16 Dec 2026) the tick its prices are on, only when coarser than 0.05 */
+  tick?: number;
   /** (8 Dec 2026) milliseconds from the 10-minute close to the order going out, and who sent it */
   closeToSendMs?: number; by?: 'engine' | 'page';
 }
@@ -152,17 +159,19 @@ export const universeOf = (v: Version): LiveUniverse => v === 'wide' || v === 'w
 
 /** every NSE equity whose quote is anywhere near the price range (the daily candles decide in `screen`); the wide list
  * leaves ETFs out, as its dataset did */
-export async function candidates(dhan: DhanClient, clientId: string, fetchText: (u: string) => Promise<string> = async (u) => (await fetch(u)).text(), u = universeOf('narrow')): Promise<{ symbol: string; securityId: string }[]> {
+export async function candidates(dhan: DhanClient, clientId: string, fetchText: (u: string) => Promise<string> = async (u) => (await fetch(u)).text(), u = universeOf('narrow'), onTicks?: (ticks: Record<string, number>) => Promise<void>): Promise<{ symbol: string; securityId: string; tick?: number }[]> {
   const csv = await fetchText(SCRIP_MASTER_URL);
+  const ticks = parseTicks(csv);
+  await onTicks?.(ticks);
   const master = parseScripMaster(csv), etfs = u.wide ? etfSymbols(csv) : new Set<string>();
   const byId = new Map([...master.entries()].filter(([s]) => !etfs.has(s.toUpperCase())).map(([s, id]) => [id, s]));
   const ids = [...byId.keys()].filter(Boolean);
-  const out: { symbol: string; securityId: string }[] = [];
+  const out: { symbol: string; securityId: string; tick?: number }[] = [];
   const lo = u.priceMin * 0.9, hi = u.priceMax * 1.1;
   for (let i = 0; i < ids.length; i += 1000) {
     if (i) await sleep(1100); // the quote API allows one call a second
     const q = await dhan.ohlc(clientId, 'NSE_EQ', ids.slice(i, i + 1000));
-    for (const [id, x] of q) if ([x.close, x.last, x.open].some((p) => p >= lo && p <= hi)) out.push({ symbol: byId.get(id)!, securityId: id });
+    for (const [id, x] of q) if ([x.close, x.last, x.open].some((p) => p >= lo && p <= hi)) out.push({ symbol: byId.get(id)!, securityId: id, ...(ticks[id] ? { tick: ticks[id] } : {}) });
   }
   return out.sort((a, b) => a.symbol.localeCompare(b.symbol));
 }
@@ -183,7 +192,7 @@ export function passes(daily: Candles, date: string, u = universeOf('narrow')): 
 }
 
 /** daily candles of some candidates; those that pass go on the list and their history is saved for the day */
-export async function screen(dhan: DhanClient, store: Store, date: string, items: { symbol: string; securityId: string }[], uni = universeOf('narrow')): Promise<{ passed: ListItem[]; failed: string[] }> {
+export async function screen(dhan: DhanClient, store: Store, date: string, items: { symbol: string; securityId: string; tick?: number }[], uni = universeOf('narrow')): Promise<{ passed: ListItem[]; failed: string[] }> {
   const gate = new Gate(260);
   const passed: ListItem[] = [], failed: string[] = [];
   await pool(items, 3, async (u) => {
@@ -198,7 +207,8 @@ export async function screen(dhan: DhanClient, store: Store, date: string, items
       const bars = sessions.flatMap((s) => s.bars);
       const history: Candles = { t: bars.map((b) => b.t), o: bars.map((b) => b.o), h: bars.map((b) => b.h), l: bars.map((b) => b.l), c: bars.map((b) => b.c), v: bars.map((b) => b.v) };
       await putJson(store, stockKey(date, u.symbol), { symbol: u.symbol, securityId: u.securityId, daily: dailyBefore(daily, date), history } satisfies StockPrep);
-      passed.push({ symbol: u.symbol, securityId: u.securityId, ...p });
+      const tick = tickFor(u.tick, daily, date);
+      passed.push({ symbol: u.symbol, securityId: u.securityId, ...p, ...(tick > TICK ? { tick } : {}) });
     } catch (e) {
       if (e instanceof DhanError && (e.isAuth || e.isNoDataPlan)) throw e;
       failed.push(u.symbol);
@@ -393,21 +403,21 @@ export const MARKET_MOVE_KEY = 'setups/live/market-move.json';
  */
 export const NO_CHASE_ADR = 0.1;
 
-export function orderFor(model: LiveModel, x: Scored, date: string, k: number, securityId: string, riskInr = model.rules.riskInr, positionInr?: number): Omit<OrderRec, 'sentAt' | 'status'> {
+export function orderFor(model: LiveModel, x: Scored, date: string, k: number, securityId: string, riskInr = model.rules.riskInr, positionInr?: number, tick = TICK): Omit<OrderRec, 'sentAt' | 'status'> {
   const price = x.price!, adr = x.adr!;
-  const stop = onTick(price + model.rules.stopAdr * adr, 1), target = onTick(price - model.rules.targetAdr * adr, -1);
+  const stop = onTick(price + model.rules.stopAdr * adr, 1, tick), target = onTick(price - model.rules.targetAdr * adr, -1, tick);
   // up to the tick: never lower than the rule allows
-  const limit = onTick(price - NO_CHASE_ADR * adr, 1);
-  const entry = price - TICK; // a market order fills about a tick worse than the close
+  const limit = onTick(price - NO_CHASE_ADR * adr, 1, tick);
+  const entry = price - tick; // a market order fills about a tick worse than the close
   const qty = positionInr ? Math.max(1, Math.floor(positionInr / price)) : sizeFor(riskInr, stop - entry);
   const correlationId = `te-${date.replace(/-/g, '')}-${x.symbol.replace(/[^A-Za-z0-9]/g, '')}`.slice(0, 30);
-  return { symbol: x.symbol, securityId, slot: k, pred: x.pred!, price, adr, qty, stop, target, correlationId, limit };
+  return { symbol: x.symbol, securityId, slot: k, pred: x.pred!, price, adr, qty, stop, target, correlationId, limit, ...(tick > TICK ? { tick } : {}) };
 }
 
 export const toScaler = (o: OrderRec): ScalerOrder => ({
   symbol: o.symbol, securityId: o.securityId, qty: o.qty, targetPrice: o.target, stopLossPrice: o.stop, correlationId: o.correlationId,
   // an older trading-scaler ignores these two (then: a market entry and its own stop gap)
-  ...(o.limit && o.limit > o.target && o.limit < o.stop ? { limitPrice: o.limit } : {}), adr: o.adr,
+  ...(o.limit && o.limit > o.target && o.limit < o.stop ? { limitPrice: o.limit } : {}), adr: o.adr, ...(o.tick ? { tick: o.tick } : {}),
 });
 
 /** brings the day's orders up to date from trading-scaler's view of Dhan */
@@ -420,5 +430,10 @@ export function reconcile(state: DayState, st: ScalerStatus): void {
     o.status = s.filledQty > 0 && ['CANCELLED', 'EXPIRED'].includes(s.orderStatus) ? 'TRADED' : s.orderStatus;
     if (s.avgPrice) o.avgPrice = s.avgPrice;
     if (s.error) o.error = s.error;
+  }
+  // a stop / target the exchange rejected, as trading-scaler tells it: in the day's log once
+  for (const a of st.alerts ?? []) {
+    const msg = `trading-scaler ${slotTime(istNow(a.at).min - 555)}: ${a.msg}`;
+    if (!state.log.some((l) => l.msg === msg)) note(state, msg);
   }
 }

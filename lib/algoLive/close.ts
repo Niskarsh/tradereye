@@ -77,7 +77,8 @@ export async function decideClose(c: CloseInput): Promise<{ tick: TickLog; state
       const { riskInr, positionInr } = settings;
       const wide = settings.version === 'wide';
       const recs: OrderRec[] = picks.map((x) => {
-        const o = orderFor(model, x, date, k, s.list.find((l) => l.symbol === x.symbol)!.securityId, riskInr, wide ? positionInr : undefined);
+        const it = s.list.find((l) => l.symbol === x.symbol)!;
+        const o = orderFor(model, x, date, k, it.securityId, riskInr, wide ? positionInr : undefined, it.tick);
         // the wide model sizes by position: its risk is the stop's distance on that many shares
         return { ...o, risk: wide ? Math.round(o.qty * (o.stop - o.price)) : riskInr, sentAt: Date.now(), status: 'SENDING', by: c.by };
       });

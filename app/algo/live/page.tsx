@@ -75,6 +75,8 @@ export default function AlgoLivePage() {
   const [progress, setProgress] = useState('');
   const [now, setNow] = useState(Date.now());
   const [positions, setPositions] = useState<Pos[] | null>(null);
+  /** stops / targets the exchange rejected today, as trading-scaler tells it */
+  const [alerts, setAlerts] = useState<{ at: number; msg: string }[]>([]);
   const [scalerMsg, setScalerMsg] = useState('');
   const [killOn, setKillOn] = useState(false);
   const [killMsg, setKillMsg] = useState('');
@@ -207,7 +209,7 @@ export default function AlgoLivePage() {
     try {
       const r = await api('/api/algo-live/scaler', { action });
       if (action === 'ping') setScalerMsg(`trading-scaler is up (its clock ${clock(r.now)}, at most ${r.maxPerDay} orders a day${r.ip ? `, IP ${r.ip}` : ''})${(model?.rules.cap ?? 0) > r.maxPerDay ? ` · it allows fewer than the model's ${model!.rules.cap} a day: set BOT_MAX_PER_DAY=${model!.rules.cap} on the Trade Assistant machine` : ''}`);
-      else { setPositions(r.status.positions); setScalerMsg(action === 'squareoff' ? `Square-off: ${r.squareOff?.done?.join(', ') || 'nothing open'}${r.squareOff?.errors?.length ? ` · ${r.squareOff.errors.join('; ')}` : ''}` : `Read at ${clock(Date.now())}`); }
+      else { setPositions(r.status.positions); setAlerts(r.status.alerts ?? []); setScalerMsg(action === 'squareoff' ? `Square-off: ${r.squareOff?.done?.join(', ') || 'nothing open'}${r.squareOff?.errors?.length ? ` · ${r.squareOff.errors.join('; ')}` : ''}` : `Read at ${clock(Date.now())}`); }
       await refresh();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(''); }
   }, [api, refresh, model]);
@@ -576,6 +578,11 @@ export default function AlgoLivePage() {
                 <button className={btn} disabled={!token || !!busy} onClick={() => scalerCall('status')}>Refresh</button>
                 <button className={`${btn} border-data-red/60 text-data-red-text`} disabled={!token || !!busy} onClick={() => { if (confirm('Close every position the bot opened today, now, at market?')) scalerCall('squareoff'); }}>Square off now</button>
               </div>}>
+              {alerts.length > 0 && (
+                <ul role="alert" className="space-y-1 rounded-lg border border-data-red/60 bg-data-red/10 p-2 text-xs text-data-red-text">
+                  {[...alerts].reverse().map((a) => <li key={`${a.at}${a.msg}`} className="break-words"><b>{clock(a.at)}</b> · {a.msg}</li>)}
+                </ul>
+              )}
               {!st?.orders.length ? <p className="text-[11px] text-ink-3">No orders today.</p> : (
                 <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-xs"><thead><tr className="border-b border-line text-[10px] font-black uppercase tracking-widest text-ink-3">
                   <th className="px-2 py-1 text-left">Stock</th><th className="px-2 py-1 text-left">At</th><th className="px-2 py-1 text-right">Qty</th><th className="px-2 py-1 text-right">Close</th><th className="px-2 py-1 text-right">Filled</th><th className="px-2 py-1 text-right">Stop</th><th className="px-2 py-1 text-right">Target</th><th className="px-2 py-1 text-right">90% at</th><th className="px-2 py-1 text-right">Move stop to</th><th className="px-2 py-1 text-left">Status</th><th className="px-2 py-1 text-left">SL / TP</th>

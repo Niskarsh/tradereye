@@ -36,11 +36,15 @@ export interface ScalerOrder {
   symbol: string; securityId: string; qty: number; targetPrice: number; stopLossPrice: number; correlationId: string;
   /** (8 Dec 2026) the entry's worst price (a LIMIT, immediate-or-cancel) and the usual daily range (sizes the stop's gap) */
   limitPrice?: number; adr?: number;
+  /** (16 Dec 2026) the stock's tick, only when coarser than 0.05 */
+  tick?: number;
 }
 export interface ScalerPlaced { symbol: string; correlationId: string; orderId?: string; orderStatus?: string; error?: string }
 export interface ScalerLeg { legName: string; orderStatus: string; price: number }
 export interface ScalerSuper { orderId: string; correlationId: string; symbol: string; orderStatus: string; qty: number; filledQty: number; avgPrice: number; legs: ScalerLeg[]; error?: string }
-export interface ScalerStatus { orders: ScalerSuper[]; positions: { symbol: string; securityId: string; netQty: number; realized: number; unrealized: number }[]; squaredOffAt?: number | null; maxPerDay: number }
+export interface ScalerStatus { orders: ScalerSuper[]; positions: { symbol: string; securityId: string; netQty: number; realized: number; unrealized: number }[]; squaredOffAt?: number | null; maxPerDay: number;
+  /** (16 Dec 2026) today's rejected stops / targets and what was done about them (an older trading-scaler sends none) */
+  alerts?: { at: number; msg: string }[] }
 
 /** one stock's position and working orders (trading-scaler src/lib/symbolOrders.ts) */
 export interface ScalerWorking { id: string; role: 'stop' | 'target' | 'entry' | 'limit'; side: 'BUY' | 'SELL'; qty: number; price: number; status: string; byBot: boolean }
@@ -85,8 +89,8 @@ export const scaler = {
   book: (token: string, securityId: string) => call<ScalerBook>('book', token, { securityId }),
   clearAll: (token: string, securityId: string) => call<{ errors: string[]; book: ScalerBook }>('clearall', token, { securityId }, 40_000),
   flatten: (token: string, securityId: string) => call<{ done: string[]; errors: string[]; book: ScalerBook }>('flatten', token, { securityId }, 60_000),
-  move: (token: string, securityId: string, id: string, price: number) => call<{ book: ScalerBook }>('move', token, { securityId, id, price }, 30_000),
+  move: (token: string, securityId: string, id: string, price: number, tick?: number) => call<{ book: ScalerBook }>('move', token, { securityId, id, price, tick }, 30_000),
   cancel: (token: string, securityId: string, id: string) => call<{ book: ScalerBook }>('cancel', token, { securityId, id }, 30_000),
   /** the open position's stop (stop-limit) and / or target (limit), paired with what is there when it has no stop, cancelling each other (trading-scaler) */
-  addStop: (token: string, securityId: string, stop?: number, target?: number) => call<{ done: string[]; errors: string[]; book: ScalerBook }>('addstop', token, { securityId, stop, target }, 30_000),
+  addStop: (token: string, securityId: string, stop?: number, target?: number, tick?: number) => call<{ done: string[]; errors: string[]; book: ScalerBook }>('addstop', token, { securityId, stop, target, tick }, 30_000),
 };

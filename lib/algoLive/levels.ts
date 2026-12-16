@@ -10,11 +10,11 @@ import type { OrderRec } from './engine';
  */
 export interface ProtectLevels { at90: number; moveStop: number }
 
-export function protectLevels(o: Pick<OrderRec, 'price' | 'avgPrice' | 'target' | 'qty'>, avgVol = 0): ProtectLevels {
-  const entry = o.avgPrice || o.price;
+export function protectLevels(o: Pick<OrderRec, 'price' | 'avgPrice' | 'target' | 'qty' | 'tick'>, avgVol = 0): ProtectLevels {
+  const entry = o.avgPrice || o.price, tick = o.tick ?? TICK;
   const charges = o.qty > 0 ? roundTripCharges(o.qty, entry, entry, -1) / o.qty : 0;
-  const slip = Math.max(TICK, (liqBand(avgVol).stopPct / 100) * entry);
-  return { at90: onTick(o.price - 0.9 * (o.price - o.target), -1), moveStop: onTick(entry - charges - slip, -1) };
+  const slip = Math.max(tick, (liqBand(avgVol).stopPct / 100) * entry);
+  return { at90: onTick(o.price - 0.9 * (o.price - o.target), -1, tick), moveStop: onTick(entry - charges - slip, -1, tick) };
 }
 
 /**
@@ -28,13 +28,13 @@ export interface TradePlan {
   at90?: number; moveStop: number;
 }
 
-export function tradePlan(p: { dir: 1 | -1; entry: number; qty: number; stop?: number; target?: number; avgVol?: number }): TradePlan {
-  const { dir, entry, qty, stop, target } = p;
+export function tradePlan(p: { dir: 1 | -1; entry: number; qty: number; stop?: number; target?: number; avgVol?: number; tick?: number }): TradePlan {
+  const { dir, entry, qty, stop, target, tick = TICK } = p;
   const r2 = (x: number) => Math.round(x * 100) / 100;
-  const slip = Math.max(TICK, (liqBand(p.avgVol ?? 0).stopPct / 100) * entry);
+  const slip = Math.max(tick, (liqBand(p.avgVol ?? 0).stopPct / 100) * entry);
   const perShare = roundTripCharges(qty, entry, entry, dir) / qty;
   // rounded towards the safer side: a long's stop up, a short's stop down; the 90% level further along for both
-  const plan: TradePlan = { qty, entry, stop, target, moveStop: onTick(entry + dir * (perShare + slip), dir) };
+  const plan: TradePlan = { qty, entry, stop, target, moveStop: onTick(entry + dir * (perShare + slip), dir, tick) };
   if (stop !== undefined && (entry - stop) * dir > 0) {
     plan.risk = r2((entry - stop) * dir * qty);
     plan.riskNet = r2(plan.risk + roundTripCharges(qty, entry, stop, dir));
@@ -42,7 +42,7 @@ export function tradePlan(p: { dir: 1 | -1; entry: number; qty: number; stop?: n
   if (target !== undefined && (target - entry) * dir > 0) {
     plan.reward = r2((target - entry) * dir * qty);
     plan.rewardNet = r2(plan.reward - roundTripCharges(qty, entry, target, dir));
-    plan.at90 = onTick(entry + 0.9 * (target - entry), dir);
+    plan.at90 = onTick(entry + 0.9 * (target - entry), dir, tick);
     if (plan.risk) { plan.rr = r2(plan.reward / plan.risk); plan.rrNet = r2(plan.rewardNet / plan.riskNet!); }
   }
   return plan;
