@@ -7,13 +7,15 @@ import { liveStore } from '@/lib/algoLive/store';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 90;
 
-/** { action: 'ping' | 'status' | 'squareoff' | 'killstatus' | 'killswitch' }: trading-scaler's view of Dhan, close every bot position now, or Dhan's kill switch */
+/** { action: 'ping' | 'danger' | 'status' | 'squareoff' | 'killstatus' | 'killswitch' }: trading-scaler's view of Dhan, close every bot position now, or Dhan's kill switch */
 export async function POST(req: Request) {
   const g = guard(req);
   if (!g.ok) return g.res;
-  const { action } = (await req.json().catch(() => ({}))) as { action?: string };
+  const { action, check } = (await req.json().catch(() => ({}))) as { action?: string; check?: boolean };
   try {
     if (action === 'ping') return NextResponse.json(await scaler.ping(g.token));
+    // asked every 2 s by the page: no Dhan call, nothing saved
+    if (action === 'danger') return NextResponse.json(await scaler.danger(g.token, !!check));
     if (action === 'killstatus') return NextResponse.json({ on: killIsOn((await scaler.killStatus(g.token)).status) });
     if (action === 'killswitch') {
       // disarmed first and saved: whatever Dhan answers next, Algo Live sends nothing more
