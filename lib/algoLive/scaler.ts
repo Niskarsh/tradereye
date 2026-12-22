@@ -46,6 +46,9 @@ export interface ScalerStatus { orders: ScalerSuper[]; positions: { symbol: stri
   /** (16 Dec 2026) today's rejected stops / targets and what was done about them (an older trading-scaler sends none) */
   alerts?: { at: number; msg: string }[] }
 
+/** (21 Dec 2026) what only he can fix now (trading-scaler src/lib/danger.ts) */
+export interface ScalerDanger { securityId: string; symbol: string; kind: 'stop' | 'target' | 'leftover'; price?: number; correlationId?: string; reason: string; at: number }
+
 /** one stock's position and working orders (trading-scaler src/lib/symbolOrders.ts) */
 export interface ScalerWorking { id: string; role: 'stop' | 'target' | 'entry' | 'limit'; side: 'BUY' | 'SELL'; qty: number; price: number; status: string; byBot: boolean }
 export interface ScalerBook { securityId: string; position: { netQty: number; avgPrice: number; productType: string; realized: number; unrealized: number } | null; working: ScalerWorking[] }
@@ -82,6 +85,8 @@ export const scaler = {
   ping: (token: string) => call<{ ok: true; now: number; ip?: string; maxPerDay: number }>('ping', token),
   place: (token: string, orders: ScalerOrder[]) => call<{ placed: ScalerPlaced[] }>('place', token, { orders }, 30_000),
   status: (token: string) => call<ScalerStatus>('status', token),
+  /** from trading-scaler's memory (no Dhan call); check: it reads Dhan first */
+  danger: (token: string, check = false) => call<{ danger: ScalerDanger[] }>('danger', token, { check }, check ? 20_000 : 5000),
   squareOff: (token: string) => call<{ done: string[]; errors: string[] }>('squareoff', token, {}, 60_000),
   killStatus: (token: string) => call<{ status: string }>('killstatus', token),
   killSwitch: (token: string) => call<{ status: string; error?: string }>('killswitch', token),

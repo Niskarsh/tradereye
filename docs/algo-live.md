@@ -197,3 +197,7 @@ The reasons are measured (`lib/algoLive/why.ts`): the engine's own `scoreAt` wor
 close again, each fact is swapped for other stocks' values, and the stock is re-scored. That is one Dhan request per
 stock, so it is skipped until 11:05 on the trade's own day and saved under `setups/live/<date>/why/` afterwards. It reads
 Algo Live's data and writes only that file; it places, changes and cancels nothing.
+
+## No stop: the red screen (21 Dec 2026)
+
+`components/algo/DangerOverlay.tsx` asks trading-scaler every 2 s (action `danger`, from its memory: no Dhan call) for what only he can fix: an open position with no stop, a target that never went in, an order left live on a closed position. A missing stop covers the whole page (beep, tab title) with Add stop / Close at market / Fixed in Dhan: check; it folds for 15 s at most and goes once fixed. Needs trading-scaler with `src/lib/danger.ts` (deploy it first).

@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { Card, rr } from '@/components/setups/parts';
+import DangerOverlay from '@/components/algo/DangerOverlay';
 import { modelMonths } from '@/lib/algoLive/modelMonth';
 import { LIVE_CHANNEL, LIVE_URL, pickTab, recordUrl, RECORD_CHANNEL, type LiveMsg, type RecordMsg } from '@/lib/book/recordCmd';
 
@@ -354,6 +355,7 @@ export default function AlgoLivePage() {
 
   return (
     <div className="min-h-screen bg-brand-bg text-ink font-sans pb-24">
+      <DangerOverlay api={api} token={token} />
       <div className="page-shell pt-6 space-y-4">
         <header className="border-b border-line pb-3">
           <h1 className="text-2xl font-black tracking-tighter">Algo Live</h1>
