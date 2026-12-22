@@ -252,6 +252,7 @@ export default function OrderBookPage() {
     const id = setInterval(here, 2000);
     ch.onmessage = (e: MessageEvent<RecordMsg>) => {
       const m = e.data;
+      if (m?.type === 'who') { here(); return; }
       if (m?.type !== 'record' || m.to !== tab) return;
       void recordRef.current(m.symbols).then((r) => { setListMsg(r.message); ch!.postMessage({ type: 'ack', id: m.id, ...r } satisfies RecordMsg); });
     };

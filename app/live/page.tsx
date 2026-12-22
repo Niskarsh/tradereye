@@ -99,6 +99,7 @@ export default function LivePage() {
     const id = setInterval(here, 2000);
     ch.onmessage = (e: MessageEvent<LiveMsg>) => {
       const m = e.data;
+      if (m?.type === 'who') { here(); return; }
       if (m?.type !== 'start' || m.to !== tab) return;
       void startRef.current().then((r) => { setMaintMsg(r.message); ch!.postMessage({ type: 'ack', id: m.id, ...r } satisfies LiveMsg); });
     };

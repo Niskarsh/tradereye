@@ -58,3 +58,25 @@ test('TP2 before 09:25: a plain Open Order Book button (no list change), so a ta
   const b = al.indexOf("window.open('/order-book', '_blank')"), live = al.indexOf('Start live recording'), arm = al.indexOf('title="2 · Armed?"'), closes = al.indexOf('title="3 · The closes"');
   assert.ok(b > live && b > arm && b < closes, 'next to Start live recording, in the Armed card');
 });
+
+test('22 Dec: an Order Book tab in the background (last heard a minute ago) is still found, by asking', async () => {
+  const { findTab, RECORD_CHANNEL } = await import('../lib/book/recordCmd');
+  const algo = new BroadcastChannel(RECORD_CHANNEL), ob = new BroadcastChannel(RECORD_CHANNEL);
+  const heard = new Map<string, { at: number; recording: boolean }>([['ob1', { at: Date.now() - 60_000, recording: true }]]);
+  algo.onmessage = (e) => { if (e.data?.type === 'here') heard.set(e.data.tab, { at: e.data.at, recording: e.data.recording }); };
+  // its 2 s timer is slowed by Chrome; its message handler is not
+  ob.onmessage = (e) => { if (e.data?.type === 'who') ob.postMessage({ type: 'here', tab: 'ob1', at: Date.now(), recording: true }); };
+  try {
+    assert.equal(pickTab(heard, Date.now()), null, 'the old way: looks closed');
+    assert.equal(await findTab(algo, heard, 300), 'ob1');
+    ob.onmessage = null; heard.clear();
+    assert.equal(await findTab(algo, heard, 300), null, 'none open: none found');
+  } finally { algo.close(); ob.close(); }
+});
+
+test('22 Dec: both pages answer "who", and the 09:25 send keeps trying and counts only the tab\'s yes', () => {
+  for (const f of ['app/order-book/page.tsx', 'app/live/page.tsx']) assert.ok(readFileSync(f, 'utf8').includes("if (m?.type === 'who') { here(); return; }"), f);
+  const al = readFileSync('app/algo/live/page.tsx', 'utf8');
+  assert.ok(!al.includes('Date.now() - started > 6000'), 'no more giving up after 6 s');
+  assert.ok(al.includes('T10:55:00+05:30') && al.includes("e.data.id === msgId") && al.indexOf('localStorage.setItem(flag, best50Key)') > al.indexOf('if (ok) {'));
+});

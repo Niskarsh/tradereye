@@ -5,7 +5,7 @@ import { useAuth } from '@/context/AuthContext';
 import { Card, rr } from '@/components/setups/parts';
 import DangerOverlay from '@/components/algo/DangerOverlay';
 import { modelMonths } from '@/lib/algoLive/modelMonth';
-import { LIVE_CHANNEL, LIVE_URL, pickTab, recordUrl, RECORD_CHANNEL, type LiveMsg, type RecordMsg } from '@/lib/book/recordCmd';
+import { findTab, LIVE_CHANNEL, LIVE_URL, recordUrl, RECORD_CHANNEL, type LiveMsg, type RecordMsg } from '@/lib/book/recordCmd';
 
 /**
  * Algo Live: the strategy an Algo Lab iteration picked (iteration 10 so far; the model says which: lib/algoLive/active.ts),
@@ -291,8 +291,9 @@ export default function AlgoLivePage() {
     };
     return () => { ch?.close(); liveCh.current = null; };
   }, []);
-  const startLiveRecording = () => {
-    const to = pickTab(liveHeard.current, Date.now());
+  const startLiveRecording = async () => {
+    setLiveMsg('Looking for an open Live tab…');
+    const to = await findTab(liveCh.current, liveHeard.current);
     if (to && liveHeard.current.get(to)?.recording) { window.alert('Live recording is already running. Nothing was changed.'); setLiveMsg('Live recording is already running.'); return; }
     if (to && liveCh.current) {
       setLiveMsg('Sending to the open Live tab…');
@@ -304,27 +305,49 @@ export default function AlgoLivePage() {
   };
   // (TP2) at 09:25, when the best 50 are ranked, they go to the open Order Book tab by themselves (once a day, from this page):
   // replacing the morning list is the point, so no question; with no Order Book tab open a new one cannot be opened without
-  // a click (browsers block it), so the page says so and the button does it
+  // a click (browsers block it), so the page says so and the button does it.
+  // (22 Dec 2026) It never once happened: the Order Book tab, in the background since the morning, was only heard from
+  // about once a minute (Chrome slows background timers), so it looked closed and this gave up after 6 s for the day. Now
+  // it asks (findTab) and keeps asking every 10 s until 10:55 or it is done, and only marks the day done on the tab's yes.
   const best50Key = best50?.join(',') ?? '';
   const today0 = st?.date ?? '';
   useEffect(() => {
     if (!tp2 || !best50Key || !today0) return;
     const flag = `algoLive.autoRecord.${today0}`;
     try { if (localStorage.getItem(flag) === best50Key) return; } catch { /* no storage: may send again on reload, harmless */ }
-    const started = Date.now();
-    const id = setInterval(() => {
-      const to = pickTab(heard.current, Date.now());
-      if (to && chRef.current) {
-        chRef.current.postMessage({ type: 'record', id: Math.random().toString(36).slice(2), to, symbols: best50Key.split(',') } satisfies RecordMsg);
-        try { localStorage.setItem(flag, best50Key); } catch { /* ignore */ }
-        setObMsg(`${clock(Date.now())}: TP2's best 50 sent to the Order Book by themselves (its list replaced, recording).`);
-        clearInterval(id);
-      } else if (Date.now() - started > 6000) {
-        setObMsg('TP2\'s best 50 are ready, but no Order Book tab is open: press Record in Order Book (a new tab cannot be opened without a click).');
-        clearInterval(id);
-      }
-    }, 2000);
-    return () => clearInterval(id);
+    let stop = false, busy = false, told = false;
+    const until = Date.parse(`${today0}T10:55:00+05:30`);
+    const attempt = async () => {
+      if (stop || busy) return;
+      busy = true;
+      try {
+        const to = await findTab(chRef.current, heard.current);
+        if (stop) return;
+        if (!to || !chRef.current) {
+          if (!told) { told = true; setObMsg('TP2\'s best 50 are ready, but no Order Book tab answered: open it (or press Record in Order Book). Still trying every 10 s.'); }
+          return;
+        }
+        const msgId = Math.random().toString(36).slice(2);
+        // done only when that tab says it took the list
+        const ok = await new Promise<boolean>((res) => {
+          const ch = chRef.current!;
+          const t = setTimeout(() => { ch.removeEventListener('message', on); res(false); }, 15_000);
+          function on(e: MessageEvent<RecordMsg>) { if (e.data?.type === 'ack' && e.data.id === msgId) { clearTimeout(t); ch.removeEventListener('message', on); res(e.data.ok); } }
+          ch.addEventListener('message', on);
+          ch.postMessage({ type: 'record', id: msgId, to, symbols: best50Key.split(',') } satisfies RecordMsg);
+        });
+        if (stop) return;
+        if (ok) {
+          stop = true;
+          try { localStorage.setItem(flag, best50Key); } catch { /* ignore */ }
+          setObMsg(`${clock(Date.now())}: TP2's best 50 sent to the Order Book by themselves (its list replaced, recording).`);
+        }
+        // not ok: the tab's own answer is shown (token missing, another tab recording…) and the next try is in 10 s
+      } finally { busy = false; }
+    };
+    void attempt();
+    const id = setInterval(() => { if (Date.now() > until) { stop = true; clearInterval(id); } else void attempt(); }, 10_000);
+    return () => { stop = true; clearInterval(id); };
   }, [tp2, best50Key, today0]);
   const recordBox = (
     <>
@@ -338,9 +361,10 @@ export default function AlgoLivePage() {
       {obMsg && <p className="text-[11px] text-ink-2">{obMsg}</p>}
     </>
   );
-  const recordInOrderBook = () => {
+  const recordInOrderBook = async () => {
     if (!recordSyms.length) return;
-    const to = pickTab(heard.current, Date.now());
+    setObMsg('Looking for an open Order Book tab…');
+    const to = await findTab(chRef.current, heard.current);
     const h = to ? heard.current.get(to) : undefined;
     // already recording: never replaced without asking
     if (h?.recording && !window.confirm(`Order Book is already recording${h.stocks ? ` ${h.stocks} stocks` : ''}.\n\nOK replaces its list with these ${recordSyms.length} and keeps recording; Cancel leaves it as it is.`)) { setObMsg('Order Book is already recording: left as it is.'); return; }
