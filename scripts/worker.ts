@@ -12,31 +12,28 @@
  *   09:13-15:35  Live recording: yesterday's logs cleared (once a day, never again after a restart), your trades into the sheet
  *   09:15-15:30  records the Order Book (the saved list; at 09:25 TP2's best 50; any stock you trade is added and kept;
  *                too much memory: the lowest-ranked stock not traded stops being recorded)
- *   16:00        on a day with trades: the Instagram post and every slide as a story (the Posts page, in headless Chromium)
+ *   15:30        everything saved and stopped: the job exits (pm2 does not restart it after a clean exit). A cron line
+ *                (scripts/deploy-ec2.sh) starts it at 08:40 IST on weekdays. Started at any other time (a deploy, a
+ *                reboot), it exits at once.
+ * The 16:00 Instagram run is not here: EventBridge starts it (scripts/posts.ts).
  * Each step has a switch on Algo Live (lib/automation/switches.ts). The open pages show what this does (/api/automation).
  *
  * It signs in to the app as the owner with its own session cookie (made from AUTH_SECRET, like a Google sign-in), and
  * talks to the app on this machine only (http://127.0.0.1:3000). The Dhan token is kept in memory, never written or logged.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { createSession, SESSION_COOKIE } from '../lib/auth/session';
 import { scaler } from '../lib/algoLive/scaler';
 import { clientIdFromToken } from '../lib/dhan';
 import { Recorder } from '../lib/book/recorder';
 import type { WatchItem } from '../lib/book/sheet';
 import { openOrderSocket } from '../lib/live/orderSocket';
 import type { Switches, WorkerBeat } from '../lib/automation/switches';
-import { diffList, ist, memoFor, mergeList, nextToShed, T, within, type DayMemo } from '../lib/worker/plan';
+import { diffList, ist, jobShouldRun, memoFor, mergeList, nextToShed, T, within, type DayMemo } from '../lib/worker/plan';
+import { AppClient, BASE, readState, writeState } from '../lib/worker/app';
 
-const BASE = (process.env.WORKER_APP_URL ?? 'http://127.0.0.1:3000').replace(/\/+$/, '');
 const MAX_RSS_MB = Number(process.env.WORKER_MAX_RSS_MB ?? 700);
-const STATE_DIR = process.env.WORKER_STATE_DIR ?? join(homedir(), '.tradereye-worker');
-const MEMO_FILE = join(STATE_DIR, 'day.json');
+const client = new AppClient();
 
 // ---------------------------------------------------------------------------------------------------------- basics
-let cookie = '';
 let token = '';
 let tokenExp = 0;
 let switches: Switches | null = null;
@@ -52,34 +49,19 @@ async function alert(title: string, message: string, urgent = false) {
   try { await scaler.notify(title, message, urgent); } catch (e) { say(`phone alert not sent: ${(e as Error).message}`); }
 }
 
-function readMemo(): DayMemo | null { try { return JSON.parse(readFileSync(MEMO_FILE, 'utf8')); } catch { return null; } }
-let memo: DayMemo = memoFor(readMemo(), ist().date);
-function saveMemo() { try { mkdirSync(STATE_DIR, { recursive: true }); writeFileSync(MEMO_FILE, JSON.stringify(memo), { mode: 0o600 }); } catch (e) { say(`could not save the day's notes: ${(e as Error).message}`); } }
+let memo: DayMemo = memoFor(readState<DayMemo>('day.json'), ist().date);
+function saveMemo() { try { writeState('day.json', memo); } catch (e) { say(`could not save the day's notes: ${(e as Error).message}`); } }
 
-async function signIn() {
-  const email = process.env.OWNER_EMAIL?.trim(), sub = process.env.OWNER_GOOGLE_ID?.trim();
-  if (!email || !sub || !process.env.AUTH_SECRET) throw new Error('OWNER_EMAIL, OWNER_GOOGLE_ID and AUTH_SECRET must be in .env.local');
-  cookie = await createSession({ email, sub, name: 'tradereye server job' });
-}
-
+const signIn = () => client.signIn();
 /** the app on this machine, signed in as the owner, with the Dhan token when there is one */
-function app(path: string, init: RequestInit = {}): Promise<Response> {
-  const headers: Record<string, string> = { ...(init.headers as Record<string, string> ?? {}), cookie: `${SESSION_COOKIE}=${cookie}` };
-  if (token) headers['x-dhan-token'] = token;
-  return fetch(`${BASE}${path}`, { ...init, headers, signal: init.signal ?? AbortSignal.timeout(60_000) });
-}
-async function appJson<T>(path: string, body?: unknown): Promise<T> {
-  const r = await app(path, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) { const e = new Error((j as { message?: string }).message ?? `HTTP ${r.status}`) as Error & { code?: string }; e.code = (j as { error?: string }).error; throw e; }
-  return j as T;
-}
+function app(path: string, init: RequestInit = {}): Promise<Response> { client.token = token; return client.fetch(path, init); }
+function appJson<T>(path: string, body?: unknown): Promise<T> { client.token = token; return client.json<T>(path, body); }
 
 // ------------------------------------------------------------------------------------------------------ Dhan token
 let tokenAsked = 0, loginAsked = 0;
 async function ensureToken(t = ist()) {
   if (token && Date.now() < tokenExp - 60_000) return;
-  if (!within(t, T.tokenFrom, T.engineTo) && !within(t, T.postsFrom, T.postsTo)) return;
+  if (!within(t, T.tokenFrom, T.engineTo)) return;
   if (Date.now() - tokenAsked < 60_000) return;
   tokenAsked = Date.now();
   const force = t.min >= T.forceLogin && Date.now() - loginAsked > 5 * 60_000 && t.min < T.engineTo;
@@ -241,56 +223,13 @@ async function orderBook(t = ist()) {
   }
 }
 
-// ---------------------------------------------------------------------------------------------- 16:00 posts
-let postsBusy = false;
-async function posts(t = ist()) {
-  if (postsBusy || !within(t, T.postsFrom, T.postsTo)) return;
-  if (memo.posts?.done) return;
-  if (!switches?.instaPost && !switches?.instaStories) { memo.posts = { done: true, tries: 0, note: 'post and stories are switched off' }; saveMemo(); return; }
-  if ((memo.posts?.tries ?? 0) >= 2) return;
-  postsBusy = true;
-  try {
-    // traded today? (from the journal capture; asks Dhan once more in case Live recording was off)
-    let traded = tradedToday().length > 0;
-    if (!traded && token) traded = ((await appJson<{ groups: Group[] }>('/api/live/sync', { includeRecent: false }).catch(() => ({ groups: [] }))).groups.length > 0);
-    if (!traded) { memo.posts = { done: true, tries: 0, note: 'no trades today: nothing posted' }; saveMemo(); say(`Instagram: ${memo.posts.note}`); return; }
-    memo.posts = { done: false, tries: (memo.posts?.tries ?? 0) + 1, note: 'posting…' }; saveMemo();
-    say('Instagram: opening the Posts page');
-    const r = await runPostsPage();
-    const note = r.skipped ?? `${r.posted ? 'posted' : 'post not sent (already up or off)'}; stories: ${r.stories?.length ? r.stories.join(', ') : 'none sent'}${r.errors.length ? ` · ${r.errors.join(' · ')}` : ''}`;
-    const failedHard = r.errors.some((e) => !e.startsWith('Claude did not write'));
-    memo.posts = { done: !failedHard || memo.posts.tries >= 2, tries: memo.posts.tries, note };
-    saveMemo(); say(`Instagram: ${note}`);
-    if (failedHard && memo.posts.done) await alert('Instagram not fully posted', `${note}. Open Socials → Posts: it sends only what is missing.`);
-  } catch (e) {
-    memo.posts = { done: (memo.posts?.tries ?? 1) >= 2, tries: memo.posts?.tries ?? 1, note: `failed: ${(e as Error).message}` }; saveMemo();
-    say(`Instagram: ${memo.posts.note}`);
-    if (memo.posts.done) await alert('Instagram not posted', `${memo.posts.note}. Post from Socials → Posts.`);
-  } finally { postsBusy = false; }
-}
-async function runPostsPage(): Promise<{ skipped?: string; posted?: boolean; stories?: string[]; errors: string[] }> {
-  const { chromium } = await import('playwright-core');
-  const browser = await chromium.launch({ args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-  try {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 1000 }, timezoneId: 'Asia/Kolkata', locale: 'en-IN' });
-    await ctx.addCookies([{ name: SESSION_COOKIE, value: cookie, url: BASE }]);
-    await ctx.addInitScript((tk: string) => { try { localStorage.setItem('dhanToken', tk); } catch { /* none */ } }, token);
-    const page = await ctx.newPage();
-    const q = `auto=1&post=${switches?.instaPost ? 1 : 0}&stories=${switches?.instaStories ? 1 : 0}`;
-    await page.goto(`${BASE}/socials/posts?${q}`, { waitUntil: 'domcontentloaded', timeout: 120_000 });
-    await page.waitForFunction(() => (window as unknown as { __autoPosts?: { done: boolean } }).__autoPosts?.done, null, { timeout: 20 * 60_000, polling: 2000 });
-    return await page.evaluate(() => (window as unknown as { __autoPosts: { skipped?: string; posted?: boolean; stories?: string[]; errors: string[] } }).__autoPosts);
-  } finally { await browser.close().catch(() => undefined); }
-}
-
-// ------------------------------------------------------------------------------------------------------ the loop
+// ---------------------------------------------------------------------------------------------------------- the loop
 async function beat() {
   const b: WorkerBeat = {
     at: Date.now(), token: !!token,
     recorder: { status: book.rec?.info.status ?? 'idle', stocks: book.rec?.info.status === 'recording' ? book.rec.list.length : 0, rssMb: Math.round(process.memoryUsage().rss / 1048576), note: book.note || undefined },
     live: { status: live.status, note: live.note || undefined },
     algo: { note: algoNote || undefined },
-    posts: memo.posts ? { date: memo.date, note: memo.posts.note } : undefined,
     log: log.filter((l) => ist(l.at).date === ist().date).slice(-60),
   };
   try { const j = await appJson<{ switches: Switches }>('/api/automation', { beat: b }); switches = j.switches; }
@@ -311,22 +250,29 @@ async function tick() {
     if (switches.liveRecording && token && within(t, T.liveFrom, T.liveTo)) await startLive();
     else if (live.on) stopLive(within(t, T.liveFrom, T.liveTo) ? 'switched off' : 'market closed');
     await orderBook(t).catch((e) => say(`Order Book step failed: ${(e as Error).message}`));
-    void posts(t); // can take minutes: runs beside the loop
+    if (!jobShouldRun(t)) await done('market closed (15:30 IST)');
   } finally { ticking = false; }
 }
 
+/** everything saved, then a clean exit: pm2 leaves it stopped until the 08:40 cron line starts it */
+let leaving = false;
+async function done(why: string) {
+  if (leaving) return;
+  leaving = true;
+  say(`stopping: ${why}`);
+  stopLive(why);
+  if (book.rec?.info.status === 'recording') await book.rec.stop().catch(() => undefined); // saves the last minutes
+  await beat().catch(() => undefined);
+  process.exit(0);
+}
+
 async function main() {
+  if (!jobShouldRun(ist())) { console.log(`${ist().date} ${ist().hhmm} IST  not a market-day window (08:30-15:30 IST, Mon-Fri): nothing to do, exiting`); process.exit(0); }
   await signIn();
   say(`server job started (app ${BASE}, memory cap ${MAX_RSS_MB} MB)`);
   await tick();
   setInterval(() => void tick(), 15_000);
-  const bye = async (sig: string) => {
-    say(`stopping (${sig})`);
-    stopLive('server job stopped');
-    if (book.rec?.info.status === 'recording') await book.rec.stop().catch(() => undefined); // saves the last minutes
-    process.exit(0);
-  };
-  process.on('SIGINT', () => void bye('SIGINT'));
-  process.on('SIGTERM', () => void bye('SIGTERM'));
+  process.on('SIGINT', () => void done('SIGINT'));
+  process.on('SIGTERM', () => void done('SIGTERM'));
 }
 main().catch((e) => { console.error(e); process.exit(1); });

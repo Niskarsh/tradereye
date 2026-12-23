@@ -118,3 +118,28 @@ resource "aws_scheduler_schedule" "social_metrics" {
     }
   }
 }
+
+# (23 Dec 2026) The day's Instagram post and stories (docs/automation.md): 16:00 and 16:30 IST, Monday to Friday. Same Lambda
+# and role; /api/social/tick starts scripts/posts.ts on the tradereye machine, which posts only on a day with trades and
+# never twice (so 16:30 only sends what 16:00 missed). Asia/Kolkata has no daylight saving: the times never move.
+resource "aws_scheduler_schedule" "daily_posts" {
+  name                         = "tradereye-daily-posts"
+  group_name                   = "default"
+  schedule_expression          = "cron(0,30 16 ? * MON-FRI *)"
+  schedule_expression_timezone = "Asia/Kolkata"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.social_timer.arn
+    role_arn = aws_iam_role.social_timer_scheduler.arn
+    input    = jsonencode({ job = "posts" })
+
+    retry_policy {
+      maximum_event_age_in_seconds = 600
+      maximum_retry_attempts       = 2
+    }
+  }
+}

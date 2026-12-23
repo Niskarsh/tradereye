@@ -172,3 +172,8 @@ How every Short and Reel tradereye published did, and what to change next. P&L p
 **Comparing** (`lib/socialAnalysis/analyze.ts`): a post counts once it is 7 days old. Views are read at day 7 (the latest figure for a post older than the first pull). Group figures are medians. A difference is reported only with 5+ posts on each side and a gap of 25%+.
 
 **What to change next** (`lib/socialAnalysis/read.ts`, `prompt.ts`): one Claude call, only on the button. It gets the groups, the supported differences, each post's numbers, its title / tell / caption hook, and the previous read; it answers with one decision, a confidence, and exactly one change to test (what to keep the same, for how many posts, judged by what). Every read is kept in `social/analysis/reads.json`. It never receives the journal label, which can name the stock.
+
+
+## Daily post and stories, automatic (23 Dec 2026)
+
+16:00 and 16:30 IST, Monday to Friday, on a day with trades: the Posts page posts by itself (schedule `tradereye-daily-posts`, `scripts/posts.ts`). See docs/automation.md.

@@ -1,26 +1,38 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { diffList, ist, isWeekday, memoFor, mergeList, nextToShed, T, within } from '../lib/worker/plan';
+import { diffList, ist, isWeekday, jobShouldRun, memoFor, mergeList, nextToShed, T } from '../lib/worker/plan';
 import { DEFAULTS, normalize, tradingOff } from '../lib/automation/switches';
 import { Recorder } from '../lib/book/recorder';
 
-test('IST: from UTC, whatever the machine clock says', () => {
-  // 10:30 UTC Tue 22 Dec 2026 = 16:00 IST: the posts
-  const t = ist(Date.parse('2026-12-22T10:30:00Z'));
-  assert.deepEqual([t.date, t.hhmm, t.weekday], ['2026-12-22', '16:00', 2]);
-  assert.ok(within(t, T.postsFrom, T.postsTo));
-  assert.ok(!within(ist(Date.parse('2026-12-22T10:29:00Z')), T.postsFrom, T.postsTo), '15:59 IST is not yet');
-  // 18:45 UTC Friday = 00:15 IST Saturday: no market day
+test('IST: from UTC, whatever the machine clock says; the job runs 08:30-15:30 IST on weekdays only', () => {
+  // 03:10 UTC Mon 21 Dec 2026 = 08:40 IST: the cron line starts it
+  const t = ist(Date.parse('2026-12-21T03:10:00Z'));
+  assert.deepEqual([t.date, t.hhmm, t.weekday], ['2026-12-21', '08:40', 1]);
+  assert.ok(jobShouldRun(t));
+  assert.ok(jobShouldRun(ist(Date.parse('2026-12-21T09:59:00Z'))), '15:29 IST still runs');
+  assert.ok(!jobShouldRun(ist(Date.parse('2026-12-21T10:00:00Z'))), '15:30 IST: saves and exits');
+  assert.ok(!jobShouldRun(ist(Date.parse('2026-12-21T02:59:00Z'))), '08:29 IST: started by a deploy, exits at once');
+  // 18:45 UTC Friday = 00:15 IST Saturday; Saturday 10:00 IST: no market day
   const sat = ist(Date.parse('2026-12-25T18:45:00Z'));
   assert.deepEqual([sat.date, sat.weekday, isWeekday(sat)], ['2026-12-26', 6, false]);
-  // Sunday 16:00 IST: no posts
-  assert.ok(!within(ist(Date.parse('2026-12-27T10:30:00Z')), T.postsFrom, T.postsTo));
-  // 03:20 UTC = 08:50 IST: the day list window opens
+  assert.ok(!jobShouldRun(ist(Date.parse('2026-12-26T04:30:00Z'))));
+  // 03:20 UTC = 08:50 IST: the day list window opens; 09:15 recording; 09:25 best 50
   assert.equal(ist(Date.parse('2026-12-21T03:20:00Z')).min, T.listFrom);
-  // the 09:25 best 50 and the 09:15 recording
-  assert.equal(ist(Date.parse('2026-12-21T03:55:00Z')).min, T.bestFifty);
   assert.equal(ist(Date.parse('2026-12-21T03:45:00Z')).min, T.bookFrom);
+  assert.equal(ist(Date.parse('2026-12-21T03:55:00Z')).min, T.bestFifty);
+  assert.ok(T.liveTo <= T.jobTo && T.bookTo <= T.jobTo && T.engineTo <= T.jobTo, 'nothing is due after the job exits');
+});
+
+test('the 16:00 and 16:30 IST schedules: Monday to Friday, Asia/Kolkata, job "posts"', () => {
+  const tf = readFileSync('infra/terraform/social-timer.tf', 'utf8');
+  const block = tf.slice(tf.indexOf('resource "aws_scheduler_schedule" "daily_posts"'));
+  assert.match(block, /cron\(0,30 16 \? \* MON-FRI \*\)/);
+  assert.match(block, /schedule_expression_timezone = "Asia\/Kolkata"/);
+  assert.match(block, /job = "posts"/);
+  const sh = readFileSync('scripts/deploy-ec2.sh', 'utf8');
+  assert.match(sh, /10 3 \* \* 1-5/, 'cron line at 03:10 UTC = 08:40 IST (the machine is on UTC)');
+  assert.match(sh, /--stop-exit-codes 0/, 'a clean 15:30 exit is not restarted');
 });
 
 test('Order Book list: traded stocks first and always kept; memory sheds the lowest-ranked untraded', () => {

@@ -1,7 +1,11 @@
 # Automation: the market day without a browser (23 Dec 2026)
 
 Everything that needed Algo Live, Order Book, Live and Posts open in Chrome now runs on the tradereye machine by itself:
-`scripts/worker.ts`, pm2 process `tradereye-worker` (started by `scripts/deploy-ec2.sh`). Times are IST, worked out from
+`scripts/worker.ts`, pm2 process `tradereye-worker`, **08:40–15:30 IST on weekdays only**: a cron line starts it at 08:40
+(written as 03:10 UTC, the machine's clock), it saves everything and exits at 15:30 (pm2 does not restart a clean exit;
+a crash is restarted), and if a deploy or reboot starts it at any other time it exits at once. The 16:00 Instagram run is
+separate: EventBridge (`tradereye-daily-posts`, 16:00 and 16:30 IST Mon–Fri) → Lambda `tradereye-social-timer` →
+`/api/social/tick` `{job:"posts"}` → `scripts/posts.ts` on the machine (log: `~/.tradereye-worker/posts.log`). Times are IST, worked out from
 UTC + 5:30 (the machine's clock stays UTC). Monday to Friday; NSE holidays are not known, so on one the steps run and find
 nothing (no trades, so no posts).
 
@@ -9,13 +13,14 @@ nothing (no trades, so no posts).
 |---|---|---|
 | 08:45 | Trade Assistant logs in to Dhan with the TOTP secret and keeps the day's token (trading-scaler `src/lib/autoLogin.ts`). 3 failed tries: phone alert | Dhan auto-login |
 | 08:46 | the job asks Trade Assistant for that token (sealed both ways: the link is plain HTTP). None by 08:52: asks it to log in now. None by 09:02: phone alert | |
-| 08:46-15:35 | hands the token to Algo Live's engine every 30 s | |
+| 08:46-15:30 | hands the token to Algo Live's engine every 30 s | |
 | 08:50-09:10 | makes Algo Live's day list | |
 | 09:12 | arms Algo Live once a day, if trading is on. Disarmed by hand, it stays disarmed | Algo Live trading: off for today only / off until turned on. Every close checks it too (`lib/algoLive/close.ts`): off means nothing is sent, however armed |
-| 09:13-15:35 | Live recording: yesterday's logs cleared once a day (never again after a restart), trades into the sheet | Live recording |
+| 09:13-15:30 | Live recording: yesterday's logs cleared once a day (never again after a restart), trades into the sheet | Live recording |
 | 09:15-15:30 | records the Order Book's saved list | Order Book recording |
 | 09:25 | the list becomes TP2's best 50, plus any stock traded today (always kept). Memory above `WORKER_MAX_RSS_MB`: the lowest-ranked untraded stock stops being recorded | Order Book: TP2's best 50 |
-| 16:00 | a day with trades: headless Chromium opens Socials → Posts with `?auto=1`: caption by Claude (the plain one if Claude fails), the post, then every slide as its own story, one by one. What is already up today is never posted again. No trades: nothing | Instagram post · Instagram stories |
+| 15:30 | everything saved, the job exits | |
+| 16:00 (EventBridge) | a day with trades: headless Chromium opens Socials → Posts with `?auto=1`: caption by Claude (the plain one if Claude fails), the post, then every slide as its own story, one by one. What is already up today is never posted again. No trades: nothing. 16:30: a second run, which only sends what 16:00 missed | | Instagram post · Instagram stories |
 
 The switches live in S3 (`setups/live/automation.json`, `lib/automation/switches.ts`), all on by default; `/api/automation`
 reads and changes them and takes the job's status every 15 s. Failures reach the phone through Trade Assistant's ntfy
@@ -36,7 +41,10 @@ Charts 1: within Dhan's 5 per kind.
    turn TOTP off, set it up again, save the text, scan the new QR code into the phone.
 2. Trade Assistant machine: add `DHAN_CLIENT_ID`, `DHAN_MPIN`, `DHAN_TOTP_SECRET` (docs/env.md) and `NTFY_TOPIC` if not
    there; deploy trading-scaler (`git pull && npm ci && npm run deploy`). Outside 09:00-15:30.
-3. Then deploy tradereye (merge to main, or `~/deploy.sh`): it installs Chromium and starts `tradereye-worker`.
+3. Then deploy tradereye (merge to main, or `~/deploy.sh`): it installs Chromium, registers `tradereye-worker` and its
+   08:40 cron line.
+3b. `terraform apply` in infra/terraform (adds the `tradereye-daily-posts` schedule).
    If the deploy prints the Chromium-libraries warning: `sudo npx playwright-core install-deps chromium` once, in ~/tradereye.
-4. Check: `pm2 logs tradereye-worker --lines 30`, and Algo Live → Automation switches says "Server job running".
+4. Check: `crontab -l` shows the `pm2 start tradereye-worker` line; on the next weekday after 08:40, Algo Live → Automation
+   switches says "Server job running" (`pm2 logs tradereye-worker --lines 30`).
 5. The first market day, keep Algo Live and Order Book open too, as the backup, and watch the job's log on Algo Live.

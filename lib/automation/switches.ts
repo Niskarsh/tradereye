@@ -70,7 +70,7 @@ export async function saveSwitches(patch: Partial<Switches> & { tradingToday?: b
 }
 
 /** the server jobs' last word (scripts/worker.ts sends it every 15 s), kept in this server's memory */
-export interface WorkerBeat { at: number; token: boolean; recorder: { status: string; stocks: number; symbols?: string[]; rssMb?: number; note?: string }; live: { status: string; note?: string }; algo: { note?: string }; posts?: { date: string; note: string }; log: { at: number; msg: string }[] }
+export interface WorkerBeat { at: number; token: boolean; recorder: { status: string; stocks: number; symbols?: string[]; rssMb?: number; note?: string }; live: { status: string; note?: string }; algo: { note?: string }; log: { at: number; msg: string }[] }
 const b = globalThis as unknown as { __teWorker?: WorkerBeat };
 export const setBeat = (w: WorkerBeat) => { b.__teWorker = { ...w, at: Date.now() }; };
 export const getBeat = () => b.__teWorker ?? null;
