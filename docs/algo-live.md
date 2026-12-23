@@ -201,3 +201,8 @@ Algo Live's data and writes only that file; it places, changes and cancels nothi
 ## No stop: the red screen (21 Dec 2026)
 
 `components/algo/DangerOverlay.tsx` asks trading-scaler every 2 s (action `danger`, from its memory: no Dhan call) for what only he can fix: an open position with no stop, a target that never went in, an order left live on a closed position. A missing stop covers the whole page (beep, tab title) with Add stop / Close at market / Fixed in Dhan: check; it folds for 15 s at most and goes once fixed. Needs trading-scaler with `src/lib/danger.ts` (deploy it first).
+
+
+## Automation (23 Dec 2026)
+
+The morning steps, arming, Order Book and Live recording and the 16:00 posts run on the server by themselves, each with a switch on this page: see docs/automation.md. The NO STOP warning now has "I added it myself" (dismissed for the day, here and on trading-scaler).

@@ -16,6 +16,18 @@ if pm2 describe tradereye > /dev/null 2>&1; then
 else
   pm2 start npm --name tradereye --max-memory-restart 1500M -- start
 fi
+# (23 Dec 2026) the server job (scripts/worker.ts): the market-day steps without a browser, and the 16:00 posts.
+# Its Chromium for the posts (once; the system libraries it needs come from apt, once, marked by a file)
+npx playwright-core install chromium > /dev/null
+if [ ! -f "$HOME/.tradereye-chromium-deps" ]; then
+  if sudo -n npx playwright-core install-deps chromium > /dev/null; then touch "$HOME/.tradereye-chromium-deps"; else echo "WARNING: Chromium's libraries were not installed (needs sudo): the 16:00 posts will fail until 'sudo npx playwright-core install-deps chromium' is run once"; fi
+fi
+if pm2 describe tradereye-worker > /dev/null 2>&1; then
+  pm2 reload tradereye-worker --update-env
+else
+  # kill-timeout: on a restart it saves the order book's last minutes first
+  pm2 start node_modules/.bin/tsx --name tradereye-worker --kill-timeout 30000 --max-memory-restart 1200M -- --env-file=.env.local scripts/worker.ts
+fi
 pm2 save
 
 # Next needs a few seconds before it answers

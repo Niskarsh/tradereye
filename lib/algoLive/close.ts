@@ -1,3 +1,4 @@
+import { loadSwitches, tradingOff } from '../automation/switches';
 import {
   counts, gateBlocks, istNow, loadState, MAX_LATE_MIN, note, orderFor, pick, reconcile, saveState, slotTime, toScaler,
   type DayState, type OrderRec, type ScoreResult, type Settings, type TickLog,
@@ -61,19 +62,22 @@ export async function decideClose(c: CloseInput): Promise<{ tick: TickLog; state
     const closeMin = Math.round(c.closeMs / 60_000);
     const late = Math.floor(Date.now() / 60_000) - closeMin;
     const gate = gateBlocks(model, s);
+    // (23 Dec 2026) the Automation switches' trading switch (from memory: never waits on S3 at a close)
+    const off = tradingOff(await loadSwitches(), date);
     let msg: string;
     if (!trading) msg = `shortlist: ${res.scored.filter((x) => x.above).length} above the bar at ${slotTime(k)}${gate ? ` (${gate})` : ''}`;
     else if (model.standAside) msg = 'standing aside this month (no bar made money on the 3 months before)';
     else if (gate) msg = gate;
     else if (!picks.length) msg = s.orders.filter(counts).length >= model.rules.cap ? `the day's ${model.rules.cap} trades are taken` : 'nothing cleared the bar';
     else if (!s.armed) msg = `NOT ARMED: would have shorted ${picks.map((x) => x.symbol).join(', ')}`;
+    else if (off) msg = `${off.toUpperCase()}: would have shorted ${picks.map((x) => x.symbol).join(', ')}`;
     else if (late > MAX_LATE_MIN) msg = `too late (${late} min after the close): not sending ${picks.map((x) => x.symbol).join(', ')}`;
     else msg = `shorting ${picks.map((x) => x.symbol).join(', ')}`;
     const log: TickLog = { slot: k, at: Date.now(), scored: res.scored, picked: picks.map((x) => x.symbol), note: msg, missing: res.missing };
     s.ticks[String(k)] = log;
     note(s, `${slotTime(k)}: ${msg}${res.missing.length ? ` (no data for ${res.missing.length})` : ''} · decided ${((Date.now() - c.closeMs) / 1000).toFixed(2)} s after the close (${c.by === 'engine' ? 'live feed' : 'page, Dhan candles'})`);
 
-    if (trading && picks.length && s.armed && !model.standAside && late <= MAX_LATE_MIN) {
+    if (trading && picks.length && s.armed && !off && !model.standAside && late <= MAX_LATE_MIN) {
       const { riskInr, positionInr } = settings;
       const wide = settings.version === 'wide';
       const recs: OrderRec[] = picks.map((x) => {

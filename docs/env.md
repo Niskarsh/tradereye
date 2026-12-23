@@ -28,7 +28,8 @@ where this file says "Vercel", the values now live in `~/tradereye/.env.local` o
 | AWS key of user `trader-eye-journal-uploader` | Vercel `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` · GitHub secrets `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` |
 | Bucket name | Vercel `AWS_S3_BUCKET_NAME` · GitHub secret `S3_BUCKET` · Terraform `bucket` |
 | Region | Vercel `AWS_REGION` · GitHub secret `AWS_REGION` · Terraform `region` |
-| Dhan client id | Vercel `DHAN_CLIENT_ID` (and `ALLOWED_DHAN_CLIENT_ID`) · GitHub secret `DHAN_CLIENT_ID` |
+| Dhan client id | Vercel `DHAN_CLIENT_ID` (and `ALLOWED_DHAN_CLIENT_ID`) · GitHub secret `DHAN_CLIENT_ID` · Trade Assistant machine `DHAN_CLIENT_ID` (its auto-login) |
+| Dhan PIN | Vercel `DHAN_MPIN` (the TOTP login page) · Trade Assistant machine `DHAN_MPIN` (its 08:45 auto-login). Change both when the PIN changes |
 | Instagram timer ARNs | Vercel `SOCIAL_TIMER_LAMBDA_ARN` / `SOCIAL_TIMER_ROLE_ARN` · made by Terraform (`terraform output`) |
 | Google OAuth client | Vercel `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` · Google Cloud console (sign-in + YouTube) |
 | Instagram app | Vercel `IG_APP_ID` / `IG_APP_SECRET` · Meta developer app |
@@ -61,6 +62,18 @@ Secret = must never be committed, logged or shared. "Read by" lists the code tha
 | `SETUPS_ALERT_MIN_HIT` | no | setups page / scan / runs routes | optional alert threshold |
 | `TRADING_SCALER_URL` | no | `lib/algoLive/scaler.ts`, algo-live state route | address of Trade Assistant |
 | `TE_SHARED_SECRET` | yes | `lib/algoLive/scaler.ts` | seals calls to Trade Assistant; **must equal the value on the Trade Assistant machine** |
+
+The server job (`scripts/worker.ts`, pm2 process `tradereye-worker`, 23 Dec 2026) reads the same `.env.local` (it needs
+`AUTH_SECRET`, `OWNER_EMAIL`, `OWNER_GOOGLE_ID`, `TRADING_SCALER_URL`, `TE_SHARED_SECRET`, nothing new) and these optional ones:
+
+| Variable | Secret | Read by | What it is |
+|---|---|---|---|
+| `WORKER_MAX_RSS_MB` | no | `scripts/worker.ts` | memory above which the Order Book recording drops its lowest-ranked untraded stock (default 700) |
+| `WORKER_APP_URL` | no | `scripts/worker.ts` | the app it talks to (default `http://127.0.0.1:3000`) |
+| `WORKER_STATE_DIR` | no | `scripts/worker.ts` | where it keeps the day's notes (default `~/.tradereye-worker`) |
+
+After changing `.env.local`, also `pm2 restart tradereye-worker`. The Dhan TOTP secret is **not** here: it lives only on the
+Trade Assistant machine.
 
 ### GitHub Actions secrets (repo Niskarsh/tradereye)
 | Secret | Used by | Same value as |
@@ -98,6 +111,8 @@ Only the values tradereye depends on; the rest are in trading-scaler's `BOT.md`.
 | `BOT_FROM`, `BOT_TO` | no | the bot's hours (default 09:30-11:05 IST); both models trade 09:35-10:55 |
 | `STOP_LIMIT_BUFFER_PCT`, `BOT_ORDERS` | no | Stops (Algo Live's and the Charts page's Add stop) are stop-limits at the exchange. Their limit's gap past the trigger (8 Dec 2026): a quarter of the stock's usual daily range for Algo Live's trades (tradereye sends the range), never under `STOP_LIMIT_BUFFER_PCT` % (default **1**, was 0.5; Dhan's API refuses a stop without a limit price). Algo Live places a plain entry (a LIMIT, immediate-or-cancel, when tradereye sends its no-chase price), then the stop and target once it fills; `BOT_ORDERS=super` goes back to super orders. Needs Node 22+ on the machine (Dhan's order stream); without it, super orders |
 | `BACKSTOP_MODE` | no | (8 Dec 2026) the stuck-stop backstop: a stop triggered but not filled, or with the price past its limit, for 2 s means the position is closed at once. `watch` (default: alerts only, acts on nothing), `on`, `off`. Switch to `on` after watch mode and the 1-share test (trading-scaler `scripts/stuck-stop-test.mjs`) |
+| `DHAN_CLIENT_ID`, `DHAN_MPIN`, `DHAN_TOTP_SECRET` | PIN and TOTP secret: yes, the most sensitive values here (together they make a Dhan login) | (23 Dec 2026) the 08:45 IST auto-login (trading-scaler `src/lib/autoLogin.ts`). Set only on this machine, never in GitHub, Vercel or the tradereye machine. The TOTP secret is the text under the QR code Dhan shows when TOTP is set up (Dhan web → My Profile → Access DhanHQ APIs). Rotating it: set TOTP up again at Dhan, put the new secret here, scan the new QR code into the phone |
+| `TA_STATE_DIR` | no | optional: where the day's token is kept, file mode 600 (default `~/.trade-assistant`) |
 | `NTFY_TOPIC` | yes (it is the only lock on the topic) | optional: the backstop's phone alerts through ntfy.sh (the ntfy app subscribes to the same topic name). Make it long and random, e.g. `openssl rand -hex 16`. `NTFY_URL` optional (another ntfy server) |
 
 ### Lambda environments (set by Terraform, never by hand)

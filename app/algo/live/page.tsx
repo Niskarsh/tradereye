@@ -4,6 +4,7 @@ import { Loader2 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { Card, rr } from '@/components/setups/parts';
 import DangerOverlay from '@/components/algo/DangerOverlay';
+import AutomationSwitches from '@/components/algo/AutomationSwitches';
 import { modelMonths } from '@/lib/algoLive/modelMonth';
 import { findTab, LIVE_CHANNEL, LIVE_URL, recordUrl, RECORD_CHANNEL, type LiveMsg, type RecordMsg } from '@/lib/book/recordCmd';
 
@@ -321,6 +322,9 @@ export default function AlgoLivePage() {
       if (stop || busy) return;
       busy = true;
       try {
+        // (23 Dec 2026) the server job records the Order Book and switches it to the best 50 itself: nothing to send
+        const a = await api('/api/automation').catch(() => null) as { workerAlive?: boolean; switches?: { orderBook?: boolean } } | null;
+        if (a?.workerAlive && a.switches?.orderBook) { stop = true; setObMsg('The server records the Order Book and switches it to TP2\'s best 50 by itself.'); return; }
         const to = await findTab(chRef.current, heard.current);
         if (stop) return;
         if (!to || !chRef.current) {
@@ -348,7 +352,7 @@ export default function AlgoLivePage() {
     void attempt();
     const id = setInterval(() => { if (Date.now() > until) { stop = true; clearInterval(id); } else void attempt(); }, 10_000);
     return () => { stop = true; clearInterval(id); };
-  }, [tp2, best50Key, today0]);
+  }, [tp2, best50Key, today0, api]);
   const recordBox = (
     <>
       <div className="flex items-start gap-2">
@@ -387,6 +391,7 @@ export default function AlgoLivePage() {
         </header>
         {err && <p className="rounded-lg border border-data-red/50 bg-data-red/10 px-3 py-2 text-xs text-data-red-text">{err}</p>}
         {!token && <p className="text-xs text-brand-accent">Log in on the Dhan login tab first: this page needs your Dhan token.</p>}
+        <AutomationSwitches api={api} />
         {!snap && !err && <p className="flex items-center gap-2 text-xs text-ink-3"><Loader2 className="h-4 w-4 animate-spin" />Loading…</p>}
         {snap && (
           <>

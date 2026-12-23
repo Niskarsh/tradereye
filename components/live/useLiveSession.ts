@@ -103,7 +103,9 @@ export function useLiveSession(token: string) {
     sync();
   }, [sync]);
 
-  const start = useCallback(async () => {
+  /** watchOnly (23 Dec 2026): the server job records (scripts/worker.ts): show only, no order feed forwarded (it would log every event twice) */
+  const [watchOnly, setWatchOnly] = useState(false);
+  const start = useCallback(async (opts: { watchOnly?: boolean } = {}) => {
     if (!token) { setError('Paste your Dhan token first.'); return; }
     setState('starting'); setError('');
     try {
@@ -111,7 +113,8 @@ export function useLiveSession(token: string) {
       setProfile(p);
       alive.current = true;
       setState('running');
-      sock.current = openOrderSocket({
+      setWatchOnly(!!opts.watchOnly);
+      if (!opts.watchOnly) sock.current = openOrderSocket({
         token, clientId: p.clientId,
         onState: (s, d) => { setWs(s); if (s === 'failed' && d) setError(d); },
         onMessage: (m) => {
@@ -142,5 +145,5 @@ export function useLiveSession(token: string) {
     try { setProfile(await call<Profile & { clientId: string }>('/api/live/profile', newToken)); } catch { /* keep going with old info */ }
   }, []);
 
-  return { state, ws, frameKeys, data, error, profile, lastOkAt, now, start, stop, syncNow: () => sync(true), adoptToken };
+  return { watchOnly, state, ws, frameKeys, data, error, profile, lastOkAt, now, start, stop, syncNow: () => sync(true), adoptToken };
 }

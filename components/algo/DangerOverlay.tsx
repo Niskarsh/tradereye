@@ -7,15 +7,26 @@ import type { ScalerDanger } from '@/lib/algoLive/scaler';
  * limit and the page said so up to 2 minutes later, in a small line): an open position with no stop, a target that never
  * went in, or an order left live on a closed position. trading-scaler keeps the list and answers from memory, so asking
  * every 2 s costs no Dhan call. It cannot be closed, only folded into a red bar for 15 s, and goes by itself once fixed.
+ * (23 Dec 2026) Or he presses "I added it myself": that trade's warning is gone for the rest of the day, here at once
+ * (kept in this browser, so it holds even if Trade Assistant cannot be reached) and on Trade Assistant (no more phone
+ * alerts). A trade the app cannot see the fix for must never lock him out of the page.
  */
 type Api = (path: string, body?: unknown) => Promise<{ danger?: ScalerDanger[]; done?: string[]; errors?: string[] }>;
 const POLL_MS = 2000, FOLD_MS = 15_000;
 const inSession = () => { const t = new Date(Date.now() + 19800_000), m = t.getUTCHours() * 60 + t.getUTCMinutes(), d = t.getUTCDay(); return d > 0 && d < 6 && m >= 555 && m < 930; };
 const HEAD = { stop: 'NO STOP', target: 'No target', leftover: 'Order left live' } as const;
 const big = 'min-h-12 rounded-xl px-4 py-3 text-sm font-black disabled:opacity-50';
+const istDay = () => new Date(Date.now() + 19_800_000).toISOString().slice(0, 10);
+const DISMISS_KEY = 'algoLive.dangerDismissed';
+const keyOf = (d: ScalerDanger) => `${d.securityId}:${d.kind}`;
+function readDismissed(): Set<string> {
+  try { const v = JSON.parse(localStorage.getItem(DISMISS_KEY) ?? 'null') as { date: string; keys: string[] } | null; return new Set(v?.date === istDay() ? v.keys : []); } catch { return new Set(); }
+}
 
 export default function DangerOverlay({ api, token }: { api: Api; token: string | null | undefined }) {
-  const [list, setList] = useState<ScalerDanger[]>([]);
+  const [all, setList] = useState<ScalerDanger[]>([]);
+  const [dismissed, setDismissed] = useState<Set<string>>(() => (typeof window === 'undefined' ? new Set() : readDismissed()));
+  const list = all.filter((d) => !dismissed.has(keyOf(d)));
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState<Record<string, string>>({});
   const [foldedTill, setFoldedTill] = useState(0);
@@ -62,6 +73,12 @@ export default function DangerOverlay({ api, token }: { api: Api; token: string 
     return () => { clearInterval(t); document.title = title; void ctx?.close().catch(() => undefined); };
   }, [urgent, names]);
 
+  const dismiss = (d: ScalerDanger) => {
+    const k = keyOf(d), next = new Set(dismissed).add(k);
+    setDismissed(next);
+    try { localStorage.setItem(DISMISS_KEY, JSON.stringify({ date: istDay(), keys: [...next] })); } catch { /* still hidden for this visit */ }
+    void api('/api/algo-live/scaler', { action: 'danger', dismiss: k }).catch(() => undefined);
+  };
   const act = async (d: ScalerDanger, what: 'add' | 'close' | 'clear' | 'check') => {
     const key = `${d.securityId}:${d.kind}`;
     setBusy(`${key}:${what}`); setMsg((m) => ({ ...m, [key]: '' }));
@@ -89,6 +106,7 @@ export default function DangerOverlay({ api, token }: { api: Api; token: string 
           {d.kind === 'stop' && <button disabled={!!busy} onClick={() => act(d, 'close')} className={`${big} border-2 border-data-red text-data-red-text`}>{label(d, 'close', 'Close at market')}</button>}
           {d.kind === 'leftover' && <button disabled={!!busy} onClick={() => act(d, 'clear')} className={`${big} bg-data-red text-white sm:col-span-2`}>{label(d, 'clear', 'Cancel its orders')}</button>}
           <button disabled={!!busy} onClick={() => act(d, 'check')} className={`${big} border border-line-strong`}>{label(d, 'check', 'Fixed in Dhan: check')}</button>
+          <button onClick={() => dismiss(d)} className={`${big} border border-line-strong sm:col-span-2`}>I added it myself: dismiss for today</button>
         </div>
       </li>
     );

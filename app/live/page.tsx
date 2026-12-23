@@ -72,9 +72,23 @@ export default function LivePage() {
   // session starts (lib/book/recordCmd.ts)
   const runningRef = useRef(running);
   useEffect(() => { runningRef.current = running; }, [running]);
+  // (23 Dec 2026) the server job records your trades by itself (scripts/worker.ts): this page then only shows them, and
+  // never clears the logs (that would wipe what the server wrote today)
+  const [serverLive, setServerLive] = useState(false);
+  useEffect(() => {
+    const read = () => fetch('/api/automation', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => setServerLive(!!j?.workerAlive && j.worker?.live?.status === 'running')).catch(() => undefined);
+    void read();
+    const t = setInterval(read, 15_000);
+    return () => clearInterval(t);
+  }, []);
+  const serverRef = useRef(serverLive);
+  useEffect(() => { serverRef.current = serverLive; }, [serverLive]);
+  const watchTried = useRef(false);
+  useEffect(() => { if (serverLive && token && s.state === 'off' && !watchTried.current) { watchTried.current = true; void s.start({ watchOnly: true }); } }, [serverLive, token, s]);
   const startFresh = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
     if (runningRef.current) return { ok: false, message: 'Live recording is already running: left as it is.' };
     if (!token) return { ok: false, message: 'Live page: no Dhan token there: log in on the Dhan login tab, then press Start session.' };
+    if (serverRef.current) { await s.start({ watchOnly: true }); return { ok: true, message: 'The server is recording your trades: this page only shows them (logs not cleared).' }; }
     try { await postWithToken('/api/live/clear-logs', token); }
     catch (e) { return { ok: false, message: `Live page: could not clear yesterday's logs (${(e as Error).message}): nothing started.` }; }
     await s.start();
@@ -116,7 +130,7 @@ export default function LivePage() {
           </div>
           {running
             ? <Button onClick={() => s.stop()} className="h-10 bg-data-red/90 hover:bg-data-red text-white font-black uppercase tracking-tighter"><Square className="w-3 h-3 mr-2" />End session</Button>
-            : <Button onClick={s.start} disabled={s.state === 'starting' || !token} className="h-10 bg-brand-accent hover:bg-brand-accent/90 text-black font-black uppercase tracking-tighter">
+            : <Button onClick={() => s.start({ watchOnly: serverLive })} disabled={s.state === 'starting' || !token} className="h-10 bg-brand-accent hover:bg-brand-accent/90 text-black font-black uppercase tracking-tighter">
                 {s.state === 'starting' ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Play className="w-3 h-3 mr-2" />}Start session
               </Button>}
         </header>
@@ -138,6 +152,7 @@ export default function LivePage() {
           {running && <span className="text-[10px] text-zinc-600">End the session to use these.</span>}
         </div>
         {maintMsg && <p className="text-[11px] text-zinc-400">{maintMsg}</p>}
+        {serverLive && <p className="rounded-xl border border-brand-accent/50 bg-brand-accent/10 px-3 py-2 text-xs text-zinc-300"><b className="text-brand-accent">The server is recording your trades.</b> This page only shows them{s.watchOnly ? '' : ' (this tab is also sending its order feed; that is fine)'}.</p>}
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
           <Chip label="Session" value={running ? 'Running' : s.state === 'ended' ? 'Ended' : 'Off'} ok={running} />
