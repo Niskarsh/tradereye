@@ -218,6 +218,28 @@ export default function OrderBookPage() {
   };
   const start = () => { if (token && clientId) void rec.current!.start(list, token, clientId); };
 
+  // (23 Dec 2026) The server records the order book by itself (scripts/worker.ts). While it does, this page only shows it:
+  // its own Dhan feed for the screen, nothing saved (two savers would overwrite each other). Started by itself.
+  // If the server stops during market hours, this tab can take over (everything since the start is saved then).
+  const [server, setServer] = useState<{ alive: boolean; recording: boolean; stocks: number; at?: number } | null>(null);
+  useEffect(() => {
+    const read = () => api('/api/automation').then((r) => (r.ok ? r.json() : null)).then((j) => {
+      if (!j) return;
+      const rec0 = j.worker?.recorder;
+      setServer({ alive: !!j.workerAlive, recording: !!j.workerAlive && rec0?.status === 'recording', stocks: rec0?.stocks ?? 0, at: j.worker?.at });
+    }).catch(() => undefined);
+    void read();
+    const t = setInterval(read, 15_000);
+    return () => clearInterval(t);
+  }, [api]);
+  const viewOnly = info.status === 'recording' && !rec.current.saves;
+  useEffect(() => {
+    const r0 = rec.current!;
+    if (!server?.recording || !loaded || !token || !clientId || !list.length) return;
+    if (r0.info.status === 'idle' || r0.info.status === 'stopped') { r0.saves = false; void r0.start(list, token, clientId); }
+  }, [server?.recording, loaded, token, clientId, list]);
+  const takeOver = () => { void rec.current!.takeOver().then(() => setListMsg('This tab records now (everything since the start was saved).')); };
+
   // "Record in Order Book" from Algo Live: this list replaces the whole list (yesterday's included) and recording starts
   const recordFromAlgo = useCallback(async (symbols: string[]): Promise<{ ok: boolean; message: string }> => {
     if (!symbols.length) return { ok: false, message: 'No stocks were sent.' };
@@ -252,6 +274,7 @@ export default function OrderBookPage() {
     const id = setInterval(here, 2000);
     ch.onmessage = (e: MessageEvent<RecordMsg>) => {
       const m = e.data;
+      if (m?.type === 'who') { here(); return; }
       if (m?.type !== 'record' || m.to !== tab) return;
       void recordRef.current(m.symbols).then((r) => { setListMsg(r.message); ch!.postMessage({ type: 'ack', id: m.id, ...r } satisfies RecordMsg); });
     };
@@ -354,6 +377,10 @@ export default function OrderBookPage() {
                 </button>}
           </div>
         </header>
+        {viewOnly && (server?.recording
+          ? <p className="rounded-xl border border-brand-accent/50 bg-brand-accent/10 px-3 py-2 text-xs text-ink-2"><b className="text-brand-accent">The server is recording the order book</b> ({server.stocks} stocks): this page only shows it and saves nothing. List changes here reach the server within a minute.</p>
+          : <p className="flex flex-wrap items-center gap-3 rounded-xl border-2 border-data-red bg-data-red/10 px-3 py-2 text-sm text-ink"><b>The server stopped recording{server?.at ? ` (last heard ${new Date(server.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })})` : ''}.</b> This page is only showing.
+              <button onClick={takeOver} className="rounded-lg bg-data-red px-3 py-1.5 text-xs font-black">Record from this tab</button></p>)}
         {info.progress && (
           <ProgressBar className="rounded-xl border border-line bg-brand-card px-3 py-2"
             value={info.progress.total ? info.progress.done / info.progress.total : undefined}

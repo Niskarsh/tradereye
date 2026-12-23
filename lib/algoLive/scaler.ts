@@ -32,6 +32,16 @@ export function open<T = Record<string, unknown>>(secret: string, s: Sealed): T 
   return JSON.parse(text);
 }
 
+/** (23 Dec 2026) Trade Assistant's replies that carry the Dhan token are sealed under their own AAD */
+const REPLY_AAD = Buffer.from('tradereye-scaler-reply-v1');
+export function openReply<T>(secret: string, s: Sealed): T {
+  const d = createDecipheriv('aes-256-gcm', keyOf(secret), Buffer.from(s.iv, 'base64'));
+  d.setAAD(REPLY_AAD);
+  d.setAuthTag(Buffer.from(s.tag, 'base64'));
+  return JSON.parse(Buffer.concat([d.update(Buffer.from(s.data, 'base64')), d.final()]).toString('utf8'));
+}
+export interface ScalerToken { token: string | null; expMs?: number; at?: number; autoLogin?: boolean; configured?: boolean }
+
 export interface ScalerOrder {
   symbol: string; securityId: string; qty: number; targetPrice: number; stopLossPrice: number; correlationId: string;
   /** (8 Dec 2026) the entry's worst price (a LIMIT, immediate-or-cancel) and the usual daily range (sizes the stop's gap) */
@@ -87,6 +97,12 @@ export const scaler = {
   status: (token: string) => call<ScalerStatus>('status', token),
   /** from trading-scaler's memory (no Dhan call); check: it reads Dhan first */
   danger: (token: string, check = false) => call<{ danger: ScalerDanger[] }>('danger', token, { check }, check ? 20_000 : 5000),
+  /** (23 Dec 2026) "I added it myself": that warning is not shown or sent to his phone again today */
+  dismiss: (token: string, key: string) => call<{ danger: ScalerDanger[] }>('danger', token, { dismiss: key }, 5000),
+  /** (23 Dec 2026) no Dhan token needed: today's token from Trade Assistant's 08:45 auto-login (login: log in now if none) */
+  token: async (login = false): Promise<ScalerToken> => openReply<ScalerToken>(config().secret, (await call<{ sealed: Sealed }>('token', '', { login }, login ? 120_000 : 10_000)).sealed),
+  automation: (autoLogin: boolean) => call<{ autoLogin: boolean }>('automation', '', { autoLogin }, 10_000),
+  notify: (title: string, message: string, urgent = false) => call<{ ok: true }>('notify', '', { title, message, urgent }, 10_000),
   squareOff: (token: string) => call<{ done: string[]; errors: string[] }>('squareoff', token, {}, 60_000),
   killStatus: (token: string) => call<{ status: string }>('killstatus', token),
   killSwitch: (token: string) => call<{ status: string; error?: string }>('killswitch', token),

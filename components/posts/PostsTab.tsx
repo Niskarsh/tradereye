@@ -15,7 +15,13 @@ import type { PostsState } from '@/lib/posts/publish';
  * Socials -> Posts: today's P&L post, today only. Everything is drawn from real data: slide 1 the curve, slide 2 the
  * positions, then one journal 10-minute chart per stock. Instagram goes out from here; YouTube's API cannot create
  * channel posts, so that side hands over the images and the text.
+ *
+ * (23 Dec 2026) `?auto=1&post=1&stories=1`: what he does by hand at 16:00, done by the server job (scripts/worker.ts opens
+ * this page in a headless browser): once everything is drawn, Write with Claude, post all the images, then every image as
+ * its own Story, one by one (as ticking all and pressing Post Story). It never posts twice: what is already up today is
+ * skipped, never sent "again". No trades today: nothing. The outcome is left in window.__autoPosts for the job to read.
  */
+export interface AutoResult { done: true; skipped?: string; posted?: boolean; stories?: string[]; errors: string[]; caption?: string }
 
 const IST = 19800_000;
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
@@ -42,6 +48,7 @@ export default function PostsTab() {
   const [writing, setWriting] = useState(false);
   const [stories, setStories] = useState<Record<string, boolean>>({ curve: true });
   const [state, setState] = useState<PostsState>({ stories: [] });
+  const [stateLoaded, setStateLoaded] = useState(false);
   const [sending, setSending] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [storyMsg, setStoryMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -61,7 +68,7 @@ export default function PostsTab() {
   }, [today]);
   useEffect(() => {
     void loadRows();
-    fetch('/api/posts/publish', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) setState(j); }).catch(() => {});
+    fetch('/api/posts/publish', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) { setState(j); setStateLoaded(true); } }).catch(() => {});
   }, [loadRows]);
 
   useEffect(() => {
@@ -189,6 +196,50 @@ export default function PostsTab() {
     void awake?.release().catch(() => undefined);
     setSending('');
   };
+  // (23 Dec 2026) the 16:00 automatic run (see the top of this file)
+  const autoRan = useRef(false);
+  const auto = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    const q = new URLSearchParams(window.location.search);
+    return q.get('auto') === '1' ? { post: q.get('post') === '1', stories: q.get('stories') === '1' } : null;
+  }, []);
+  const finishAuto = (r: AutoResult) => { (window as unknown as { __autoPosts?: AutoResult }).__autoPosts = r; setMsg({ ok: !r.errors.length, text: `Automatic run: ${r.skipped ?? `${r.posted ? 'posted' : 'post not sent'}; stories: ${r.stories?.join(', ') || 'none'}`}${r.errors.length ? ` · ${r.errors.join(' · ')}` : ''}` }); };
+  useEffect(() => {
+    if (!auto || autoRan.current) return;
+    if (rows !== null && !busy && !curve && code) { autoRan.current = true; void Promise.resolve().then(() => finishAuto({ done: true, skipped: code === 'NO_TRADES' ? 'no trades today' : `nothing to post: ${err || code}`, errors: code === 'NO_TRADES' ? [] : [err || code] })); return; }
+    if (!curve || !chartsReady || !stateLoaded || !slides.length) return;
+    autoRan.current = true;
+    void (async () => {
+      const errors: string[] = [];
+      let text = caption;
+      try {
+        const r = await fetch('/api/posts/caption', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ facts: facts() }) });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.message ?? `HTTP ${r.status}`);
+        text = j.instagram; setCaption(j.instagram); setYtText(j.youtube); setEdited(true);
+      } catch (e) { errors.push(`Claude did not write the caption, the plain one was used: ${(e as Error).message}`); }
+      let posted = false;
+      if (auto.post && !state.post) {
+        try {
+          for (const s of slides) await upload(s.name, s.url);
+          await publish({ kind: 'post', slides: slides.map((s) => s.name), caption: text, again: false });
+          posted = true;
+        } catch (e) { errors.push(`post: ${(e as Error).message}`); }
+      }
+      const sent: string[] = [];
+      if (auto.stories) {
+        const pending = storiesToSend(slides.map((s) => s.name), state);
+        for (const s of slides.filter((x) => pending.includes(x.name))) {
+          if (sent.length || errors.length) await sleep(STORY_GAP_MS);
+          const frame = s.name === 'curve' ? curveSlide(curve, mode, STORY_H) : s.name === 'positions' ? cardSlide(cards, curve, mode, algo ?? [], STORY_H) : storyFrame(s.canvas);
+          try { await postStory(`story-${s.name}`, toJpeg(frame), false); sent.push(s.label); }
+          catch (e) { errors.push(`story ${s.label}: ${(e as Error).message}`); }
+        }
+      }
+      finishAuto({ done: true, posted, stories: sent, errors, caption: text });
+    })();
+  });
+
   const copy = async () => {
     await navigator.clipboard.writeText(ytText);
     setCopied(true); setTimeout(() => setCopied(false), 2000);

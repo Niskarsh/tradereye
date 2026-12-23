@@ -20,6 +20,11 @@ import { OutcomeLog, alertLogKey } from './outcomes';
  * closed tab loses at most ~2 minutes) and once more when the 10 minutes end. Failed saves are retried. On start it
  * first loads today's chunks from S3, so the morning is back after a refresh, and keeps appending to the current one.
  * Only one tab records at a time (a lock in localStorage); other tabs just view.
+ *
+ * (23 Dec 2026) Also runs on the server (scripts/worker.ts), which records every market day by itself. Then the Order
+ * Book page runs this with saves: false ("view only"): its own Dhan feed for the live screen, but nothing written to
+ * S3, so the two never overwrite each other's chunks. If the server stops recording mid-day, the page can take over
+ * (takeOver()). Browser-only calls (localStorage, window) are skipped where they do not exist.
  */
 
 export type RecStatus = 'idle' | 'loading' | 'recording' | 'stopping' | 'other-tab' | 'stopped';
@@ -64,7 +69,10 @@ export class Recorder {
   private running = false;
   private token = ''; private clientId = '';
 
-  constructor(private api: (path: string, init?: RequestInit) => Promise<Response>) {
+  /** false: view only (the server records): nothing is written to S3 */
+  saves: boolean;
+  constructor(private api: (path: string, init?: RequestInit) => Promise<Response>, opts: { saves?: boolean } = {}) {
+    this.saves = opts.saves !== false;
     this.probe.onSnapshot = (snap) => { this.set({}); void this.saveSnapshot(snap); };
     this.outcomes.onFinish = () => { void this.saveOutcomes(); };
   }
@@ -77,6 +85,7 @@ export class Recorder {
   }
 
   private async saveOutcomes() {
+    if (!this.saves) return;
     const date = istDate(Date.now());
     try {
       const bytes = await gzip(JSON.stringify({ v: 1, date, alerts: this.outcomes.rows().filter((x) => istDate(x.at) === date) }));
@@ -140,6 +149,7 @@ export class Recorder {
 
   /** The probe's snapshot goes to S3 (a few KB, gzip'd JSON), so it can be studied after the session. */
   private async saveSnapshot(snap: Snapshot) {
+    if (!this.saves) return;
     try {
       const bytes = await gzip(JSON.stringify(snap));
       await this.api(`/api/book/chunk?key=${encodeURIComponent(diagKey(snap.symbol, snap.takenAt))}`, { method: 'POST', body: bytes as BodyInit, headers: { 'Content-Type': 'application/gzip' } });
@@ -153,12 +163,13 @@ export class Recorder {
 
   /* ---- the single-tab lock ---- */
   private lockHeld(): boolean {
+    if (!this.saves || typeof localStorage === 'undefined') return false;
     try {
       const v = JSON.parse(localStorage.getItem(LOCK) ?? 'null') as { id: string; at: number } | null;
       return !!v && v.id !== tabId && Date.now() - v.at < 15_000;
     } catch { return false; }
   }
-  private beat() { try { localStorage.setItem(LOCK, JSON.stringify({ id: tabId, at: Date.now() })); } catch { /* private mode */ } }
+  private beat() { if (!this.saves) return; try { localStorage.setItem(LOCK, JSON.stringify({ id: tabId, at: Date.now() })); } catch { /* private mode */ } }
   private release() { try { const v = JSON.parse(localStorage.getItem(LOCK) ?? 'null'); if (v?.id === tabId) localStorage.removeItem(LOCK); } catch { /* ignore */ } }
 
   async start(list: WatchItem[], token: string, clientId: string) {
@@ -179,7 +190,7 @@ export class Recorder {
     this.timers.push(setInterval(() => this.watchdog(), 10_000));
     this.timers.push(setInterval(() => { void this.refreshContext(); }, 8_000));
     void this.refreshContext();
-    window.addEventListener('pagehide', this.onHide);
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', this.onHide);
     this.set({ status: 'recording', progress: undefined });
   }
 
@@ -190,13 +201,22 @@ export class Recorder {
     this.timers = [];
     for (const ws of this.sockets) { try { ws.send(JSON.stringify({ RequestCode: 12 })); } catch { /* closing */ } ws.close(); }
     this.sockets = [];
-    window.removeEventListener('pagehide', this.onHide);
+    if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onHide);
     this.set({ status: 'stopping', progress: { label: 'Saving to S3', done: 0, total: this.queue.size + this.bufs.size } });
     await this.saveAll(true, (d, t) => this.set({ progress: { label: 'Saving to S3', done: d, total: t } }));
     this.set({ progress: { label: 'Updating the index', done: 0, total: 0 } });
     await this.saveIndex();
     this.release();
     this.set({ status: 'stopped', progress: undefined });
+  }
+
+  /** (23 Dec 2026) view only -> recording to S3 (the server stopped mid-day): everything since the start is saved now */
+  async takeOver() {
+    if (this.saves) return;
+    this.saves = true;
+    for (const b of this.bufs.values()) b.dirty = true;
+    this.beat();
+    if (this.running) await this.saveAll(false);
   }
 
   /** Add stocks while recording (they start immediately). */
@@ -409,6 +429,7 @@ export class Recorder {
   }
 
   private async upload(key: string, bytes: Uint8Array) {
+    if (!this.saves) return;
     try {
       const r = await this.api(`/api/book/chunk?key=${encodeURIComponent(key)}`, { method: 'POST', body: bytes as BodyInit, headers: { 'Content-Type': 'application/gzip' } });
       if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.message ?? j.error ?? `HTTP ${r.status}`); }
@@ -429,6 +450,7 @@ export class Recorder {
 
   /** One row per stock per day in the sheet index (batched, every 10 minutes and on stop). */
   private async saveIndex() {
+    if (!this.saves) return;
     const rows = this.list.map((w) => {
       const m = this.models.get(w.securityId);
       const date = istDate(Date.now());
@@ -445,6 +467,7 @@ export class Recorder {
 
   /** Tab closing: a last save attempt (small chunks fit in a keepalive request). */
   private onHide = () => {
+    if (!this.saves) return;
     for (const buf of this.bufs.values()) {
       if (!buf.dirty) continue;
       void gzip(encodeLines({ v: 1, symbol: buf.symbol, securityId: buf.securityId, date: buf.date, slot: buf.slot }, buf.key, buf.events)).then((bytes) => {

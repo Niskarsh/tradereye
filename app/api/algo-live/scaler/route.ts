@@ -11,11 +11,11 @@ export const maxDuration = 90;
 export async function POST(req: Request) {
   const g = guard(req);
   if (!g.ok) return g.res;
-  const { action, check } = (await req.json().catch(() => ({}))) as { action?: string; check?: boolean };
+  const { action, check, dismiss } = (await req.json().catch(() => ({}))) as { action?: string; check?: boolean; dismiss?: string };
   try {
     if (action === 'ping') return NextResponse.json(await scaler.ping(g.token));
     // asked every 2 s by the page: no Dhan call, nothing saved
-    if (action === 'danger') return NextResponse.json(await scaler.danger(g.token, !!check));
+    if (action === 'danger') return NextResponse.json(dismiss ? await scaler.dismiss(g.token, String(dismiss)) : await scaler.danger(g.token, !!check));
     if (action === 'killstatus') return NextResponse.json({ on: killIsOn((await scaler.killStatus(g.token)).status) });
     if (action === 'killswitch') {
       // disarmed first and saved: whatever Dhan answers next, Algo Live sends nothing more
