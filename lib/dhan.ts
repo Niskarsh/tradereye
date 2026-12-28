@@ -14,8 +14,8 @@ export class DhanError extends Error {
     super(message);
     this.name = 'DhanError';
   }
-  /** Token missing/expired/invalid. */
-  get isAuth() { return !this.isNoDataPlan && (this.status === 401 || this.code === 'DH-901' || /invalid_authentication|token.*expired/i.test(this.message)); }
+  /** Token missing/expired/invalid (Dhan also says a plain "Invalid Token" under other codes and statuses). */
+  get isAuth() { return !this.isNoDataPlan && (this.status === 401 || this.code === 'DH-901' || /invalid_authentication|invalid token|token.*expired/i.test(this.message)); }
   /** Data APIs are not active on the account (the paid plan lapsed or was never taken). */
   get isNoDataPlan() { return this.code === 'DH-902' || /not subscribed|data api/i.test(this.message); }
   get isRateLimited() { return this.status === 429 || this.code === 'DH-904' || this.code === '805'; }

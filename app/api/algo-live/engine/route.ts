@@ -13,7 +13,9 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: Request) {
   const g = guard(req);
   if (!g.ok) return g.res;
-  return NextResponse.json({ engine: engineHello(g.token), live: engineLive() });
+  // refused: Dhan no longer takes the token that was sent (the engine goes on with another one if it has one)
+  const { refused, ...engine } = engineHello(g.token);
+  return NextResponse.json({ engine, live: engineLive(), refused: !!refused });
 }
 
 export async function GET(req: Request) {

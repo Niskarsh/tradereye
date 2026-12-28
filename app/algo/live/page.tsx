@@ -94,9 +94,10 @@ export default function AlgoLivePage() {
 
   // the live-feed engine on the server: handed the Dhan token now and every 30 s (it keeps it in memory only)
   const [engine, setEngine] = useState<Engine | null>(null);
+  const [refused, setRefused] = useState(false); // Dhan no longer takes this page's token
   useEffect(() => {
     if (!token) return;
-    const hello = () => api('/api/algo-live/engine', {}).then((j) => setEngine({ ...j.engine, live: j.live })).catch(() => undefined);
+    const hello = () => api('/api/algo-live/engine', {}).then((j) => { setEngine({ ...j.engine, live: j.live }); setRefused(!!j.refused); }).catch(() => undefined);
     hello();
     const t = setInterval(hello, 30_000);
     return () => clearInterval(t);
@@ -489,6 +490,7 @@ export default function AlgoLivePage() {
                   {eng.live && <> · {eng.stocks} stocks · {eng.packets.toLocaleString('en-IN')} feed packets</>}
                   {eng.lastClose && <> · {hhmm(eng.lastClose.slot)} decided {(eng.lastClose.decidedMs / 1000).toFixed(2)} s after the close{eng.lastClose.restFetched ? ` (${eng.lastClose.restFetched} stocks needed Dhan's candles)` : ''}</>}
                   {eng.parity && <> · {eng.parity}</>}
+                  {refused && <span className="text-data-red-text"> · Dhan no longer takes this page&apos;s own login: {eng.live ? 'the engine is using another one, but the buttons here need you to log in on the Dhan login tab' : 'log in on the Dhan login tab'}</span>}
                   {!eng.live && <> · until it is live, this page runs each close itself (about a minute late)</>}
                 </p>
               )}

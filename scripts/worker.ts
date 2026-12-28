@@ -36,6 +36,10 @@ const client = new AppClient();
 // ---------------------------------------------------------------------------------------------------------- basics
 let token = '';
 let tokenExp = 0;
+/** the last token Dhan refused: not taken back for 3 minutes (longer: Trade Assistant checked it and it works after all), and told to Trade Assistant so it logs in again */
+let refusedToken = '', refusedAt = 0;
+let tokenAsked = 0, loginAsked = 0;
+function dropToken(why: string) { if (!token) return; say(`Dhan token refused (${why}): asking Trade Assistant for a new one`); refusedToken = token; refusedAt = Date.now(); token = ''; tokenAsked = 0; }
 let switches: Switches | null = null;
 const log: { at: number; msg: string }[] = [];
 function say(msg: string) {
@@ -58,7 +62,6 @@ function app(path: string, init: RequestInit = {}): Promise<Response> { client.t
 function appJson<T>(path: string, body?: unknown): Promise<T> { client.token = token; return client.json<T>(path, body); }
 
 // ------------------------------------------------------------------------------------------------------ Dhan token
-let tokenAsked = 0, loginAsked = 0;
 async function ensureToken(t = ist()) {
   if (token && Date.now() < tokenExp - 60_000) return;
   if (!within(t, T.tokenFrom, T.engineTo)) return;
@@ -67,8 +70,9 @@ async function ensureToken(t = ist()) {
   const force = t.min >= T.forceLogin && Date.now() - loginAsked > 5 * 60_000 && t.min < T.engineTo;
   if (force) loginAsked = Date.now();
   try {
-    const r = await scaler.token(force);
-    if (r.token) { token = r.token; tokenExp = r.expMs ?? Date.now() + 12 * 3600_000; say(`Dhan token from Trade Assistant (made ${r.at ? ist(r.at).hhmm : '?'} IST)`); return; }
+    const r = await scaler.token(force, refusedToken);
+    if (r.token && r.token === refusedToken && Date.now() - refusedAt < 180_000) say('Trade Assistant still has the token Dhan refused: asking again in a minute');
+    else if (r.token) { token = r.token; tokenExp = r.expMs ?? Date.now() + 12 * 3600_000; say(`Dhan token from Trade Assistant (made ${r.at ? ist(r.at).hhmm : '?'} IST)`); return; }
     if (force) say(`Trade Assistant has no Dhan token (auto-login ${r.autoLogin ? 'on' : 'off'}${r.configured ? '' : ', DHAN_TOTP_SECRET not set'})`);
   } catch (e) { say(`could not ask Trade Assistant for the token: ${(e as Error).message}`); }
   if (!token && t.min >= T.tokenAlarm && t.min < T.engineTo && !memo.tokenAlarm) {
@@ -80,7 +84,7 @@ async function ensureToken(t = ist()) {
 let engineAt = 0, algoNote = '';
 async function algoLive(t = ist()) {
   if (!token || !within(t, T.tokenFrom, T.engineTo)) return;
-  if (Date.now() - engineAt >= 30_000) { engineAt = Date.now(); await appJson('/api/algo-live/engine', {}).catch((e) => say(`engine hello failed: ${(e as Error).message}`)); }
+  if (Date.now() - engineAt >= 30_000) { engineAt = Date.now(); const r = await appJson<{ refused?: boolean }>('/api/algo-live/engine', {}).catch((e) => { say(`engine hello failed: ${(e as Error).message}`); return null; }); if (r?.refused) { dropToken('the engine checked it'); return; } }
   type Snap = { date: string; state?: { list: unknown[]; armed: boolean; dayList?: { symbol: string; inList?: boolean; rank: number | null }[] }; settings?: { version?: string } };
   if (within(t, T.listFrom, T.listTo) && !memo.listMade) {
     const s = await appJson<Snap>('/api/algo-live/state').catch(() => null);
@@ -130,7 +134,7 @@ async function liveSync(force = false) {
   } catch (e) {
     const err = e as Error & { code?: string };
     live.note = err.message;
-    if (err.code === 'TOKEN_EXPIRED' || err.code === 'TOKEN_MISSING') { token = ''; stopLive('Dhan token expired'); return; }
+    if (err.code === 'TOKEN_EXPIRED' || err.code === 'TOKEN_MISSING') { dropToken('Live recording'); stopLive('Dhan token expired'); return; }
     if (err.code === 'RATE_LIMITED') next = 30_000;
   } finally { live.busy = false; }
   if (live.on) { if (live.timer) clearTimeout(live.timer); live.timer = setTimeout(() => void liveSync(), next); }
