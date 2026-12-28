@@ -1,18 +1,24 @@
 "use client";
-import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
-import { deleteCookie, getCookie } from 'cookies-next';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
+import { deleteCookie } from 'cookies-next';
 import { decodeJwt } from '@/lib/live/time';
+import { useSession } from './SessionContext';
 
 /**
- * The Dhan access token, one place for the whole app. It is created on the Dhan login page (TOTP) and kept in this
- * browser's localStorage; every page reads it from here and sends it to the server in a header. An expired token is
- * dropped automatically.
+ * The Dhan access token, one place for the whole app. (28 Dec 2026) Signed in with Google, it comes from the server
+ * (/api/auth/dhan-token: the same one Algo Live trades with), kept in this page's memory only and asked for again every
+ * minute, so a new one is picked up by itself. Only when the server has none does a token made by hand on the Dhan login
+ * page count; that one is kept in this browser's localStorage.
  */
 interface AuthContextType {
   token: string;
   setToken: (token: string) => void;
   clearToken: () => void;
   isLoading: boolean;
+  /** the token is the server's: nothing to log in to, and it must not be renewed or replaced from here */
+  fromServer: boolean;
+  /** why the server has none (or that it is logging in now) */
+  serverNote: string;
   /** when Dhan says the token expires (ms), and whose it is (read from the token, not verified) */
   expiresAtMs?: number;
   clientId?: string;
@@ -20,6 +26,7 @@ interface AuthContextType {
 
 const KEY = 'dhanToken';
 const LEGACY_COOKIE = 'dhanTokenId';
+const POLL_MS = 60_000, LOGIN_POLL_MS = 4000;
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const read = (): string => { try { return localStorage.getItem(KEY) ?? ''; } catch { return ''; } };
@@ -27,41 +34,70 @@ const write = (t: string) => { try { if (t) localStorage.setItem(KEY, t); else l
 const expired = (t: string) => { const exp = decodeJwt(t)?.expMs; return !!exp && exp <= Date.now(); };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [token, setTokenState] = useState<string>('');
+  const { status } = useSession();
+  const [server, setServer] = useState('');
+  const [manual, setManual] = useState('');
+  const [serverNote, setServerNote] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+  const askNow = useRef<() => void>(() => undefined);
 
+  // the one made by hand (the backup)
   useEffect(() => {
-    let t = read();
-    // one-time move from the old cookie
-    const legacy = getCookie(LEGACY_COOKIE);
-    if (!t && typeof legacy === 'string' && legacy) { t = legacy; write(t); }
-    if (legacy) deleteCookie(LEGACY_COOKIE);
-    if (t && expired(t)) { write(''); t = ''; }
-    setTokenState(t);
-    setIsLoading(false);
+    deleteCookie(LEGACY_COOKIE);
     document.documentElement.classList.add('dark');
-    // other tabs logging in / out
-    const onStorage = (e: StorageEvent) => { if (e.key === KEY) setTokenState(e.newValue ?? ''); };
+    const take = () => { const t = read(); if (t && expired(t)) { write(''); setManual(''); } else setManual(t); };
+    take();
+    const onStorage = (e: StorageEvent) => { if (e.key === KEY) take(); }; // other tabs logging in / out
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
-  // drop the token the moment it expires
+  // the server's
+  useEffect(() => {
+    if (status === 'loading') return;
+    if (status !== 'owner') { setServer(''); setIsLoading(false); return; }
+    let gone = false, timer: ReturnType<typeof setTimeout> | undefined, asking = false;
+    const ask = async () => {
+      if (asking) return;
+      asking = true;
+      clearTimeout(timer);
+      let next = POLL_MS;
+      try {
+        const r = await fetch('/api/auth/dhan-token', { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const j = await r.json() as { token: string | null; loggingIn?: boolean; message?: string };
+        if (gone) return;
+        setServer(j.token ?? '');
+        setServerNote(j.token ? '' : j.loggingIn ? 'The server is logging in to Dhan…' : j.message ?? 'The server has no Dhan token.');
+        if (j.loggingIn) next = LOGIN_POLL_MS;
+        if (j.token) write(''); // one token only: an old one made by hand is dropped, here and in the other tabs
+      } catch { /* the server restarting (a deploy): what this page has stays, asked again soon */ next = 10_000; }
+      finally { asking = false; if (!gone) { setIsLoading(false); timer = setTimeout(() => void ask(), next); } }
+    };
+    askNow.current = () => void ask();
+    void ask();
+    // back from the background (a phone stops timers there)
+    const seen = () => { if (document.visibilityState === 'visible') void ask(); };
+    document.addEventListener('visibilitychange', seen);
+    return () => { gone = true; clearTimeout(timer); document.removeEventListener('visibilitychange', seen); };
+  }, [status]);
+
+  const token = server || manual;
+  // the moment it expires: the server is asked for the new one, one made by hand is dropped
   useEffect(() => {
     const exp = token ? decodeJwt(token)?.expMs : undefined;
     if (!exp) return;
-    const ms = exp - Date.now();
-    if (ms <= 0) { write(''); setTokenState(''); return; }
-    const id = setTimeout(() => { write(''); setTokenState(''); }, Math.min(ms, 2_147_000_000));
+    const end = () => { if (server) { setServer(''); askNow.current(); } else { write(''); setManual(''); } };
+    const id = setTimeout(end, Math.max(0, Math.min(exp - Date.now(), 2_147_000_000)));
     return () => clearTimeout(id);
-  }, [token]);
+  }, [token, server]);
 
-  const setToken = useCallback((t: string) => { const v = t.trim(); write(v); setTokenState(v); }, []);
-  const clearToken = useCallback(() => { write(''); setTokenState(''); }, []);
+  const setToken = useCallback((t: string) => { const v = t.trim(); write(v); setManual(v); askNow.current(); }, []);
+  const clearToken = useCallback(() => { write(''); setManual(''); }, []);
   const info = token ? decodeJwt(token) : null;
 
   return (
-    <AuthContext.Provider value={{ token, setToken, clearToken, isLoading, expiresAtMs: info?.expMs, clientId: info?.dhanClientId }}>
+    <AuthContext.Provider value={{ token, setToken, clearToken, isLoading, fromServer: !!server, serverNote, expiresAtMs: info?.expMs, clientId: info?.dhanClientId }}>
       {children}
     </AuthContext.Provider>
   );

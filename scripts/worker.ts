@@ -210,7 +210,7 @@ async function orderBook(t = ist()) {
       if (missing.length) { saved = await saveList(mergeList(traded, saved.map((w) => w.symbol))); say(`Order Book: added what you traded: ${missing.join(', ')}`); }
       const skip = new Set(saved.filter((w) => book.shed.has(w.symbol)).map((w) => w.securityId));
       const { add, remove } = diffList(rec.list, saved, skip);
-      for (const w of remove) await rec.remove(w.securityId);
+      if (remove.length) await rec.remove(remove.map((w) => w.securityId));
       if (add.length) await rec.add(add);
       if (add.length || remove.length) say(`Order Book: list followed (+${add.length} −${remove.length})`);
     } catch (e) { book.note = `could not read the saved list: ${(e as Error).message}`; }

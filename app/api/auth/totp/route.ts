@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { decodeJwt } from '@/lib/live/time';
 import { ownerRequired } from '@/lib/auth/owner';
+import { scaler } from '@/lib/algoLive/scaler';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,6 +31,8 @@ export async function POST(req: Request) {
       const msg = String(j.message ?? j.errorMessage ?? j.remarks ?? j.status ?? (text.slice(0, 160) || `HTTP ${res.status}`));
       return NextResponse.json({ error: 'DHAN_LOGIN_FAILED', message: `Dhan did not issue a token: ${msg}` }, { status: res.status >= 400 ? res.status : 502 });
     }
+    // Trade Assistant takes it over when its own no longer works, so the whole app is on this one again
+    await scaler.ping(accessToken).catch(() => undefined);
     return NextResponse.json({ accessToken, expiresAtMs: decodeJwt(accessToken)?.expMs ?? null });
   } catch (e) {
     return NextResponse.json({ error: 'DHAN_UNREACHABLE', message: `Could not reach Dhan: ${(e as Error).message}` }, { status: 502 });
