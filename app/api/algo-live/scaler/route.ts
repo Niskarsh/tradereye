@@ -35,8 +35,9 @@ export async function POST(req: Request) {
       const s = await loadState(liveStore, istNow().date);
       let done: { done: string[]; errors: string[] } | undefined;
       if (action === 'squareoff') { done = await scaler.squareOff(g.token); note(s, `square-off: ${done.done.join(', ') || 'nothing open'}${done.errors.length ? ` · errors: ${done.errors.join('; ')}` : ''}`); }
-      const st = await scaler.status(g.token);
-      reconcile(s, st);
+      // the executions too: how many shares each entry really filled (a failed read leaves what is known)
+      const [st, trades] = await Promise.all([scaler.status(g.token), g.dhan.trades().catch(() => undefined)]);
+      reconcile(s, st, trades);
       await saveState(liveStore, s);
       return NextResponse.json({ status: st, orders: s.orders, squareOff: done });
     }

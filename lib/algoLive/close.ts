@@ -3,6 +3,7 @@ import {
   counts, gateBlocks, istNow, loadState, MAX_LATE_MIN, note, orderFor, pick, reconcile, saveState, slotTime, toScaler,
   type DayState, type OrderRec, type ScoreResult, type Settings, type TickLog,
 } from './engine';
+import { DhanClient } from '../dhan';
 import type { LiveModel } from './model';
 import { outcomeOf } from './outcome';
 import { scaler, type ScalerStatus } from './scaler';
@@ -40,11 +41,11 @@ function settleLater(token: string, date: string, ids: string[], i = 0): void {
   if (i >= SETTLE_MS.length) return;
   const t = setTimeout(() => {
     void (async () => {
-      const st = await scaler.status(token);
+      const [st, trades] = await Promise.all([scaler.status(token), new DhanClient({ token }).trades().catch(() => undefined)]);
       const s = await loadState(liveStore, date); // after the read, so nothing saved meanwhile is lost
-      reconcile(s, st);
+      reconcile(s, st, trades);
       await saveState(liveStore, s);
-      if (s.orders.some((o) => ids.includes(o.correlationId) && outcomeOf(o).kind === 'pending')) settleLater(token, date, ids, i + 1);
+      if (s.orders.some((o) => ids.includes(o.correlationId) && (outcomeOf(o).kind === 'pending' || !trades))) settleLater(token, date, ids, i + 1);
     })().catch(() => settleLater(token, date, ids, i + 1));
   }, SETTLE_MS[i]);
   t.unref?.();

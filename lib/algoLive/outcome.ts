@@ -14,12 +14,11 @@ type Rec = Pick<OrderRec, 'symbol' | 'qty' | 'price' | 'adr' | 'status'> & Parti
 const OVER = /CANCEL|EXPIRE/i;
 
 /**
- * The shares an order really filled. Orders kept before 28 Dec 2026 have no count: then the journal's biggest position
- * in that trade, when it is smaller than the order, else the whole order.
+ * The shares an order really filled: what was read from Dhan, or the journal's biggest position in that trade when that
+ * is smaller (it is made from the executions; Dhan's order list can say "filled" for a part fill). Neither: the whole order.
  */
 export function filledOf(o: Pick<OrderRec, 'qty' | 'filledQty'>, journalQty?: number): number {
-  if (o.filledQty) return Math.min(o.filledQty, o.qty);
-  return journalQty && journalQty < o.qty ? journalQty : o.qty;
+  return Math.min(o.qty, o.filledQty || o.qty, journalQty || o.qty);
 }
 
 export function outcomeOf(o: Rec): Outcome {

@@ -69,6 +69,8 @@ export interface OrderRec {
   correlationId: string; sentAt: number; orderId?: string; status: string; error?: string; avgPrice?: number;
   /** (28 Dec 2026) the shares Dhan says it filled (`qty` stays what was asked for), and the log was told what became of it */
   filledQty?: number; told?: boolean;
+  /** the count and price are from Dhan's trade list (the executions themselves), which its order list never overrides */
+  fromTrades?: boolean;
   /** (8 Dec 2026) the entry's worst price: a LIMIT, immediate-or-cancel, NO_CHASE_ADR of the daily range below the close */
   limit?: number;
   /** (16 Dec 2026) the tick its prices are on, only when coarser than 0.05 */
@@ -423,22 +425,37 @@ export const toScaler = (o: OrderRec): ScalerOrder => ({
   ...(o.limit && o.limit > o.target && o.limit < o.stop ? { limitPrice: o.limit } : {}), adr: o.adr, ...(o.tick ? { tick: o.tick } : {}),
 });
 
-/** brings the day's orders up to date from trading-scaler's view of Dhan */
-export function reconcile(state: DayState, st: ScalerStatus): void {
+/** one line of Dhan's trade list (GET /trades) */
+export interface TradeRow { orderId?: string | number; tradedQuantity?: number | string; tradedPrice?: number | string }
+
+/**
+ * Brings the day's orders up to date from trading-scaler's view of Dhan. `trades` (Dhan's trade list) decides how many
+ * shares an entry filled: on 28 Dec 2026 IDEAFORGE sold 2 of 8, yet Dhan's order list had it as filled in full. Without it
+ * (at a close, where nothing extra is asked of Dhan) the order list's count stands in, and nothing is said about it yet.
+ */
+export function reconcile(state: DayState, st: ScalerStatus, trades?: TradeRow[]): void {
   for (const o of state.orders) {
     const s = st.orders.find((x) => x.correlationId === o.correlationId);
     if (!s) continue;
     o.orderId = s.orderId || o.orderId;
+    const mine = (trades ?? []).filter((t) => o.orderId && String(t.orderId ?? '') === String(o.orderId));
+    const got = mine.reduce((a, t) => a + (Number(t.tradedQuantity) || 0), 0);
+    if (got > 0) {
+      o.filledQty = got; o.fromTrades = true; o.status = 'TRADED';
+      o.avgPrice = Math.round((mine.reduce((a, t) => a + (Number(t.tradedQuantity) || 0) * (Number(t.tradedPrice) || 0), 0) / got) * 100) / 100 || o.avgPrice;
+    }
     // an immediate-or-cancel entry that filled in part ends CANCELLED with a position open: it took its place
     // (one that expired with nothing filled is the same as a cancelled one: no trade)
     const over = ['CANCELLED', 'EXPIRED'].includes(s.orderStatus);
-    o.status = over ? (s.filledQty > 0 ? 'TRADED' : 'CANCELLED') : s.orderStatus;
-    if (s.filledQty > 0) o.filledQty = s.filledQty;
-    if (s.avgPrice) o.avgPrice = s.avgPrice;
+    if (!o.fromTrades) {
+      o.status = over ? (s.filledQty > 0 ? 'TRADED' : 'CANCELLED') : s.orderStatus;
+      if (s.filledQty > 0) o.filledQty = s.filledQty;
+      if (s.avgPrice) o.avgPrice = s.avgPrice;
+    }
     if (s.error) o.error = s.error;
     // a part fill or a miss, in the day's log once, in plain words
     const x = outcomeOf(o);
-    if (!o.told && (x.kind === 'part' || x.kind === 'missed')) { o.told = true; note(state, `${o.symbol}: ${x.text}`); }
+    if (trades && !o.told && (x.kind === 'part' || x.kind === 'missed')) { o.told = true; note(state, `${o.symbol}: ${x.text}`); }
   }
   // a stop / target the exchange rejected, as trading-scaler tells it: in the day's log once
   for (const a of st.alerts ?? []) {

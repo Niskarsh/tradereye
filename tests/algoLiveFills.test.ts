@@ -18,7 +18,7 @@ const candles = (path: [string, number, number][]): Candles => ({ t: path.map((p
 
 test('a part fill keeps both counts, takes its place, and is told in the log once', () => {
   const s = day([rec()]);
-  reconcile(s, says('CANCELLED', 10, 299.3)); reconcile(s, says('CANCELLED', 10, 299.3));
+  reconcile(s, says('CANCELLED', 10, 299.3), []); reconcile(s, says('CANCELLED', 10, 299.3), []);
   const o = s.orders[0];
   assert.deepEqual([o.status, o.qty, o.filledQty, counts(o)], ['TRADED', 50, 10, true]);
   assert.equal(s.log.length, 1);
@@ -29,6 +29,8 @@ test('a miss (cancelled or expired) is no trade, gives its place back and says w
   for (const st of ['CANCELLED', 'EXPIRED']) {
     const s = day([rec()]);
     reconcile(s, says(st, 0));
+    assert.equal(s.log.length, 0, 'not said before the trade list was read');
+    reconcile(s, says(st, 0), []);
     assert.deepEqual([s.orders[0].status, counts(s.orders[0]), outcomeOf(s.orders[0]).kind], ['CANCELLED', false, 'missed']);
     assert.match(s.log[0].msg, /Not filled.*You did not cancel it/);
   }
@@ -36,7 +38,7 @@ test('a miss (cancelled or expired) is no trade, gives its place back and says w
 
 test('full, waiting and rejected are not told as misses; an order without a limit claims nothing about no-chase', () => {
   const s = day([rec()]);
-  reconcile(s, says('TRADED', 50, 299.9));
+  reconcile(s, says('TRADED', 50, 299.9), []);
   assert.deepEqual([outcomeOf(s.orders[0]).kind, s.log.length], ['full', 0]);
   assert.equal(outcomeOf(rec()).kind, 'pending');
   assert.equal(outcomeOf(rec({ status: 'PART_TRADED', filledQty: 5 })).kind, 'pending');
@@ -44,8 +46,8 @@ test('full, waiting and rejected are not told as misses; an order without a limi
   assert.doesNotMatch(outcomeOf(rec({ status: 'CANCELLED', limit: undefined })).text, /no-chase/);
 });
 
-test('an order kept without a count uses the journal position only when it is smaller', () => {
-  assert.deepEqual([filledOf(rec(), 10), filledOf(rec(), 80), filledOf(rec()), filledOf(rec({ filledQty: 20 }), 10)], [10, 50, 50, 20]);
+test('the journal position wins when it is smaller', () => {
+  assert.deepEqual([filledOf(rec(), 10), filledOf(rec(), 80), filledOf(rec()), filledOf(rec({ filledQty: 20 }), 10)], [10, 50, 50, 10]);
 });
 
 test('Me vs Algo counts a part fill at the shares that filled', () => {
@@ -76,4 +78,22 @@ test('misses are listed apart from the filled orders', async () => {
   const sheets = { listTabs: async () => [] } as unknown as SheetsClient;
   const r = await liveOrders(store, sheets, D);
   assert.deepEqual([r.orders.map((x) => x.o.symbol), r.missed.map((x) => x.o.symbol)], [['DEF'], ['ABC']]);
+});
+
+test('28 Dec, IDEAFORGE: Dhan\'s order list says filled in full, its trade list 2 of 8: the trades win, and stay', () => {
+  const s = day([rec({ symbol: 'IDEAFORGE', qty: 8, price: 857.9, limit: 853, adr: 49, stop: 882.5, target: 808.75 })]);
+  const full = { orders: [{ orderId: '9', correlationId: 'c', symbol: 'IDEAFORGE', orderStatus: 'TRADED', qty: 8, filledQty: 8, avgPrice: 853, legs: [] }], positions: [], maxPerDay: 4 } as ScalerStatus;
+  // the buy that closed it is another order: never counted
+  reconcile(s, full, [{ orderId: 9, tradedQuantity: 1, tradedPrice: 853 }, { orderId: '9', tradedQuantity: '1', tradedPrice: 853.1 }, { orderId: '12', tradedQuantity: 2, tradedPrice: 831.5 }]);
+  const o = s.orders[0], x = outcomeOf(o);
+  assert.deepEqual([o.filledQty, o.qty, o.avgPrice, x.kind, x.label], [2, 8, 853.05, 'part', 'Part filled 25%']);
+  assert.match(s.log[0].msg, /2 of 8 shares.*other 6 found no buyer at ₹853\.00 or higher/);
+  reconcile(s, full); // the next close, without the trade list
+  assert.deepEqual([s.orders[0].filledQty, s.orders[0].status, s.log.length], [2, 'TRADED', 1]);
+});
+
+test('a part fill the order list calls cancelled with nothing filled is still a trade', () => {
+  const s = day([rec()]);
+  reconcile(s, says('CANCELLED', 0), [{ orderId: '9', tradedQuantity: 10, tradedPrice: 299.3 }]);
+  assert.deepEqual([outcomeOf(s.orders[0]).kind, counts(s.orders[0])], ['part', true]);
 });

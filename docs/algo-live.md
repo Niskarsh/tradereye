@@ -192,8 +192,9 @@ only and uses data already kept (`lib/algoLive/meVsAlgo.ts`). Vetoed picks are n
 The entry is immediate-or-cancel at the no-chase price, so it can fill in part or not at all, and Dhan then shows the rest
 as cancelled. `lib/algoLive/outcome.ts` says which it was in plain words, on the Orders card, in the day's log (once) and
 in Charts' algo panel.
-- `OrderRec.filledQty` is what Dhan filled; `qty` stays what was asked for. Use `filledOf(order)` for anything in rupees.
-  Orders kept before this have no count: the journal's `PeakQty` stands in when it is smaller than the order.
+- `OrderRec.filledQty` is what Dhan filled, counted from its **trade list** (its order list had a 2-of-8 fill as filled in
+  full on 28 Dec); `qty` stays what was asked for. Use `filledOf(order)` for anything in rupees.
+  The journal's `PeakQty` wins when it is smaller.
 - It is read back 30 s after each close's orders (again at 90 s if one had no answer), page open or not. **Refresh** on
   the Orders card reads it again the same day.
 - Me vs Algo counts a part fill at the shares that filled. **Fills missed**, under it, lists the shares the rule did not
