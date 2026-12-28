@@ -7,6 +7,7 @@ import { TICK } from '../study/mine';
 import type { OrderRec } from './engine';
 import { journalOf, liveOrders, type JournalTrade } from './fills';
 import { rowKey } from './meVsAlgoKey';
+import { filledOf } from './outcome';
 
 /**
  * Me vs Algo (read only): for every Algo Live order, what the algo proposed, what he did, and what the untouched
@@ -38,7 +39,8 @@ const toMin = (t?: string) => { if (!t) return undefined; const [h, m] = t.split
 
 export type PlanOutcome = 'TARGET' | 'STOP' | '15:09' | 'OPEN';
 export interface MeVsAlgoRow {
-  date: string; symbol: string; time: string; qty: number; entry: number; stop: number; target: number;
+  /** qty: the shares that filled; askedQty: the shares ordered */
+  date: string; symbol: string; time: string; qty: number; askedQty?: number; entry: number; stop: number; target: number;
   planOutcome: PlanOutcome | null; planExit: number | null; planTime: string | null; planInr: number | null; planR: number | null;
   myExit: number | null; myTime: string | null; myHow: string; myInr: number | null; myR: number | null; lastStop: number | null;
   /** how far toward the target it got before he was out (100 = at the target), and when */
@@ -73,8 +75,10 @@ export function untouched(o: OrderRec, entry: number, c: Candles, sessionOver: b
 export function judge(date: string, o: OrderRec, j: JournalTrade | undefined, c: Candles | undefined, sessionOver: boolean): MeVsAlgoRow | undefined {
   const entry = o.avgPrice || j?.avgEntry;
   if (!entry) return undefined; // never filled
-  const risk = o.qty * (o.stop - entry);
-  const inr = (exit: number) => o.qty * (entry - exit) - roundTripCharges(o.qty, entry, exit, -1);
+  // the shares he really had: a part fill is not a full position
+  const q = filledOf(o, j?.peakQty);
+  const risk = q * (o.stop - entry);
+  const inr = (exit: number) => q * (entry - exit) - roundTripCharges(q, entry, exit, -1);
   const rOf = (x: number) => (risk > 0 ? round(x / risk) : null);
   const plan = c ? untouched(o, entry, c, sessionOver) : null;
   const planInr = plan && plan.outcome !== 'OPEN' ? round(inr(plan.exit), 0) : null;
@@ -105,14 +109,14 @@ export function judge(date: string, o: OrderRec, j: JournalTrade | undefined, c:
   // left alone: what happened is what the algo did, so no made-up difference from the estimate's slippage and charges
   if (stepped === false && myInr !== null) {
     return {
-      date, symbol: o.symbol, time: hhmm(minOf(Math.floor(o.sentAt / 1000))), qty: o.qty, entry, stop: o.stop, target: o.target,
+      date, symbol: o.symbol, time: hhmm(minOf(Math.floor(o.sentAt / 1000))), qty: q, askedQty: o.qty, entry, stop: o.stop, target: o.target,
       planOutcome: plan!.outcome, planExit: myExit, planTime: myMin !== undefined ? hhmm(myMin) : hhmm(plan!.minute), planInr: myInr, planR: rOf(myInr),
       myExit, myTime: myMin !== undefined ? hhmm(myMin) : null, myHow: j!.exitType, myInr, myR: rOf(myInr), lastStop: j?.lastStop ?? null,
       peakPct: peak, peakTime: peakMin === null ? null : hhmm(peakMin), throughTicks, fillDoubt: false, ifNoFill: null, steppedIn: false, diffInr: 0, planIsMine: true,
     };
   }
   return {
-    date, symbol: o.symbol, time: hhmm(minOf(Math.floor(o.sentAt / 1000))), qty: o.qty, entry, stop: o.stop, target: o.target,
+    date, symbol: o.symbol, time: hhmm(minOf(Math.floor(o.sentAt / 1000))), qty: q, askedQty: o.qty, entry, stop: o.stop, target: o.target,
     planOutcome: plan?.outcome ?? null, planExit: plan ? round(plan.exit) : null, planTime: plan ? hhmm(plan.minute) : null, planInr, planR: planInr === null ? null : rOf(planInr),
     myExit, myTime: myMin !== undefined ? hhmm(myMin) : null, myHow: j ? j.exitType : 'not in journal yet', myInr, myR: myInr === null ? null : rOf(myInr), lastStop: j?.lastStop ?? null,
     peakPct: peak, peakTime: peakMin === null ? null : hhmm(peakMin), throughTicks, fillDoubt, ifNoFill, steppedIn: stepped, diffInr: myInr !== null && planInr !== null ? myInr - planInr : null,
@@ -128,20 +132,64 @@ export function totalsOf(all: MeVsAlgoRow[]): MeVsAlgoTotals {
   };
 }
 
-export async function meVsAlgo(store: Store, sheets: SheetsClient, today: string, candles: LoadDeps, sessionOver: (date: string) => boolean): Promise<{ rows: MeVsAlgoRow[]; totals: MeVsAlgoTotals }> {
-  const { orders, journal } = await liveOrders(store, sheets, today);
+/**
+ * The shares the no-chase entry did not get (a miss: all of them; a part fill: the rest), and what the untouched bracket
+ * would have made on them: whether the rule saves money or costs it. An estimate, on the backtest's fill rules: a miss is
+ * taken as sold a tick under the close (the backtest's entry), the rest of a part fill at the price the filled part got.
+ */
+export interface GapRow {
+  date: string; symbol: string; time: string; kind: 'missed' | 'part'; asked: number; filled: number; close: number; limit: number | null;
+  /** the low and high of the minute the order went out in */
+  low: number | null; high: number | null;
+  outcome: PlanOutcome | null; outTime: string | null; inr: number | null; note?: string;
+}
+export interface GapTotals { missed: number; part: number; judged: number; winners: number; losers: number; inr: number }
+
+export function gapOf(date: string, o: OrderRec, filled: number, entry: number, c: Candles | undefined, sessionOver: boolean): GapRow | undefined {
+  const left = o.qty - filled;
+  if (left <= 0) return undefined;
+  const at = minOf(Math.floor(o.sentAt / 1000));
+  const i = c ? c.t.findIndex((t) => minOf(t) === at) : -1;
+  const plan = c ? untouched(o, entry, c, sessionOver) : null;
+  return {
+    date, symbol: o.symbol, time: hhmm(at), kind: filled > 0 ? 'part' : 'missed', asked: o.qty, filled, close: o.price, limit: o.limit ?? null,
+    low: i >= 0 ? c!.l[i] : null, high: i >= 0 ? c!.h[i] : null,
+    outcome: plan?.outcome ?? null, outTime: plan ? hhmm(plan.minute) : null,
+    inr: plan && plan.outcome !== 'OPEN' ? round(left * (entry - plan.exit) - roundTripCharges(left, entry, plan.exit, -1), 0) : null,
+  };
+}
+
+export function gapTotals(rows: GapRow[]): GapTotals {
+  const done = rows.filter((r) => r.inr !== null);
+  return { missed: rows.filter((r) => r.kind === 'missed').length, part: rows.filter((r) => r.kind === 'part').length, judged: done.length,
+    winners: done.filter((r) => r.inr! > 0).length, losers: done.filter((r) => r.inr! < 0).length, inr: done.reduce((s, r) => s + r.inr!, 0) };
+}
+
+export async function meVsAlgo(store: Store, sheets: SheetsClient, today: string, candles: LoadDeps, sessionOver: (date: string) => boolean): Promise<{ rows: MeVsAlgoRow[]; totals: MeVsAlgoTotals; gaps: GapRow[]; gapTotals: GapTotals }> {
+  const { orders, missed, journal } = await liveOrders(store, sheets, today);
   const out = (await getJson<Excluded>(store, EXCLUDED_KEY)) ?? {};
-  const rows: MeVsAlgoRow[] = [];
+  const rows: MeVsAlgoRow[] = [], gaps: GapRow[] = [];
+  const minutes = async (d: string, o: OrderRec): Promise<{ c?: Candles; note?: string }> => {
+    try { return { c: await loadDayMinutes(candles, { symbol: o.symbol, date: d, securityId: o.securityId }) }; }
+    catch (e) { return { note: e instanceof NeedsDhanError ? 'Candles not saved yet: log in on the Dhan login tab' : `Candles failed: ${(e as Error).message}` }; }
+  };
   for (const { d, o } of orders) { // one at a time: Dhan allows 5 data requests a second
-    let c: Candles | undefined, note: string | undefined;
-    try { c = await loadDayMinutes(candles, { symbol: o.symbol, date: d, securityId: o.securityId }); }
-    catch (e) { note = e instanceof NeedsDhanError ? 'Candles not saved yet: log in on the Dhan login tab' : `Candles failed: ${(e as Error).message}`; }
-    const r = judge(d, o, journalOf(d, o, journal), c, sessionOver(d));
+    const { c, note } = await minutes(d, o);
+    const j = journalOf(d, o, journal);
+    const r = judge(d, o, j, c, sessionOver(d));
+    const gap = r && gapOf(d, o, r.qty, r.entry, c, sessionOver(d));
+    if (gap) gaps.push({ ...gap, ...(note ? { note } : {}) });
     if (!r) continue;
     const ex = out[rowKey(r)];
     rows.push({ ...r, ...(note ? { note } : {}), ...(ex ? { excluded: ex.reason || 'left out' } : {}) });
   }
-  return { rows: rows.reverse(), totals: totalsOf(rows) };
+  for (const { d, o } of missed) {
+    const { c, note } = await minutes(d, o);
+    const gap = gapOf(d, o, 0, o.price - (o.tick ?? TICK), c, sessionOver(d));
+    if (gap) gaps.push({ ...gap, ...(note ? { note } : {}) });
+  }
+  gaps.sort((a, b) => `${b.date}${b.time}`.localeCompare(`${a.date}${a.time}`));
+  return { rows: rows.reverse(), totals: totalsOf(rows), gaps, gapTotals: gapTotals(gaps) };
 }
 
 /** leave a trade out of Me vs Algo's totals (exclude) or count it again */

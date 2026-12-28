@@ -6,6 +6,7 @@ import { Card, rr } from '@/components/setups/parts';
 import DangerOverlay from '@/components/algo/DangerOverlay';
 import AutomationSwitches from '@/components/algo/AutomationSwitches';
 import { modelMonths } from '@/lib/algoLive/modelMonth';
+import { outcomeOf } from '@/lib/algoLive/outcome';
 import { findTab, LIVE_CHANNEL, LIVE_URL, recordUrl, RECORD_CHANNEL, type LiveMsg, type RecordMsg } from '@/lib/book/recordCmd';
 
 /**
@@ -27,7 +28,7 @@ import { findTab, LIVE_CHANNEL, LIVE_URL, recordUrl, RECORD_CHANNEL, type LiveMs
 
 interface Scored { symbol: string; pred: number | null; price?: number; adr?: number; above: boolean; note?: string; turnover?: number; thin?: boolean; listRank?: number | null }
 interface Tick { slot: number; at: number; scored: Scored[]; picked: string[]; note: string; missing: string[] }
-interface Order { symbol: string; securityId?: string; slot: number; pred: number; price: number; adr: number; qty: number; stop: number; target: number; correlationId: string; sentAt: number; orderId?: string; status: string; error?: string; avgPrice?: number }
+interface Order { symbol: string; securityId?: string; slot: number; pred: number; price: number; adr: number; qty: number; stop: number; target: number; correlationId: string; sentAt: number; orderId?: string; status: string; error?: string; avgPrice?: number; filledQty?: number; limit?: number }
 interface Item { symbol: string; securityId: string; prevClose: number; avgVol: number }
 type Version = 'narrow' | 'wide' | 'w';
 interface ListRank { symbol: string; score: number | null; rank: number | null; inList: boolean }
@@ -614,17 +615,22 @@ export default function AlgoLivePage() {
                   {[...alerts].reverse().map((a) => <li key={`${a.at}${a.msg}`} className="break-words"><b>{clock(a.at)}</b> · {a.msg}</li>)}
                 </ul>
               )}
+              {(st?.orders ?? []).some((o) => ['part', 'missed'].includes(outcomeOf(o).kind)) && (
+                <ul className="space-y-1 rounded-lg border border-line p-2 text-xs text-ink-2">
+                  {st!.orders.map((o) => ({ o, x: outcomeOf(o) })).filter(({ x }) => x.kind === 'part' || x.kind === 'missed').map(({ o, x }) => <li key={o.correlationId} className="break-words"><b>{o.symbol}</b> · {hhmm(o.slot)} · {x.text}</li>)}
+                </ul>
+              )}
               {!st?.orders.length ? <p className="text-[11px] text-ink-3">No orders today.</p> : (
                 <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-xs"><thead><tr className="border-b border-line text-[10px] font-black uppercase tracking-widest text-ink-3">
-                  <th className="px-2 py-1 text-left">Stock</th><th className="px-2 py-1 text-left">At</th><th className="px-2 py-1 text-right">Qty</th><th className="px-2 py-1 text-right">Close</th><th className="px-2 py-1 text-right">Filled</th><th className="px-2 py-1 text-right">Stop</th><th className="px-2 py-1 text-right">Target</th><th className="px-2 py-1 text-right">90% at</th><th className="px-2 py-1 text-right">Move stop to</th><th className="px-2 py-1 text-left">Status</th><th className="px-2 py-1 text-left">SL / TP</th>
+                  <th className="px-2 py-1 text-left">Stock</th><th className="px-2 py-1 text-left">At</th><th className="px-2 py-1 text-right">Filled / asked</th><th className="px-2 py-1 text-right">Close</th><th className="px-2 py-1 text-right">Fill price</th><th className="px-2 py-1 text-right">Stop</th><th className="px-2 py-1 text-right">Target</th><th className="px-2 py-1 text-right">90% at</th><th className="px-2 py-1 text-right">Move stop to</th><th className="px-2 py-1 text-left">Status</th><th className="px-2 py-1 text-left">SL / TP</th>
                 </tr></thead><tbody>
                   {st.orders.map((o) => (
                     <tr key={o.correlationId} className="border-b border-line/60 font-mono">
-                      <td className="px-2 py-1 font-sans font-bold"><a href={chartHref(o.symbol)} target="_blank" rel="noreferrer" className="hover:text-brand-accent hover:underline">{o.symbol}</a></td><td className="px-2 py-1">{hhmm(o.slot)}</td><td className="px-2 py-1 text-right">{o.qty}</td>
+                      <td className="px-2 py-1 font-sans font-bold"><a href={chartHref(o.symbol)} target="_blank" rel="noreferrer" className="hover:text-brand-accent hover:underline">{o.symbol}</a></td><td className="px-2 py-1">{hhmm(o.slot)}</td><td className="px-2 py-1 text-right">{outcomeOf(o).filled} / {o.qty}</td>
                       <td className="px-2 py-1 text-right">{o.price.toFixed(2)}</td><td className="px-2 py-1 text-right">{o.avgPrice ? o.avgPrice.toFixed(2) : '–'}</td>
                       <td className="px-2 py-1 text-right">{o.stop.toFixed(2)}</td><td className="px-2 py-1 text-right">{o.target.toFixed(2)}</td>
                       <td className="px-2 py-1 text-right">{snap?.levels?.[o.correlationId]?.at90.toFixed(2) ?? '–'}</td><td className="px-2 py-1 text-right">{snap?.levels?.[o.correlationId]?.moveStop.toFixed(2) ?? '–'}</td>
-                      <td className="px-2 py-1">{o.status}{o.error ? ` · ${o.error}` : ''}</td>
+                      <td className="px-2 py-1">{outcomeOf(o).label}{o.error ? ` · ${o.error}` : ''}</td>
                       <td className="px-2 py-1 font-sans">{positions?.some((p) => p.symbol === o.symbol && p.netQty) ? (
                         <span className="flex gap-1">
                           <button className="rounded border border-data-red/50 px-2 py-0.5 text-[11px] text-data-red-text disabled:opacity-40" disabled={!token || !!busy} onClick={() => pushExits(o, 'sl')}

@@ -3,6 +3,7 @@ import type { Store } from '../setups/store';
 import { TICK } from '../study/mine';
 import { MONTHS, monthSheetTitle, normDate, normTime } from '../live/time';
 import { loadState, type OrderRec } from './engine';
+import { outcomeOf } from './outcome';
 
 /**
  * Live fills vs the backtest (read only: nothing here places, changes or cancels anything).
@@ -46,7 +47,7 @@ const num = (v: unknown) => { const x = Number(String(v ?? '').replace(/,/g, '')
 
 const signed = (v: unknown) => { const t = String(v ?? '').replace(/,/g, '').trim(); const x = Number(t); return t && Number.isFinite(x) ? x : undefined; };
 
-export interface JournalTrade { date: string; symbol: string; entryTime: string; avgEntry?: number; avgExit?: number; exitType: string; lastStop?: number; short: boolean; exitTime?: string; netPnl?: number }
+export interface JournalTrade { date: string; symbol: string; entryTime: string; avgEntry?: number; avgExit?: number; exitType: string; lastStop?: number; short: boolean; exitTime?: string; netPnl?: number; /** the biggest position held in the trade */ peakQty?: number }
 
 /** one line per trade group of a monthly tab (group values repeat on every fill row: the first row is enough) */
 export function journalTrades(headers: string[], rows: { cells: string[] }[]): JournalTrade[] {
@@ -61,7 +62,7 @@ export function journalTrades(headers: string[], rows: { cells: string[] }[]): J
       date: normDate(o['Date (IST)']), symbol: o.Symbol.trim().toUpperCase(), entryTime: normTime(o.EntryTime) || normTime(o['Time (IST)']),
       avgEntry: num(o.AvgEntry), avgExit: num(o.AvgExit), exitType: (o.ExitType ?? '').trim().toUpperCase() || 'UNKNOWN',
       lastStop: num(o.LastStop), short: /SHORT|SELL/.test(dir),
-      exitTime: normTime(o.ExitTime) || undefined, netPnl: signed(o.NetPnL),
+      exitTime: normTime(o.ExitTime) || undefined, netPnl: signed(o.NetPnL), peakQty: num(o.PeakQty),
     });
   }
   return out;
@@ -129,11 +130,12 @@ export async function liveFills(store: Store, sheets: SheetsClient, today: strin
   return { rows, summary: summarize(rows) };
 }
 
-/** every Algo Live order since LIVE_FROM that was not rejected, and the journal trades of those months */
+/** every Algo Live order since LIVE_FROM that was not rejected (`missed`: the entries that found no buyer), and the journal trades of those months */
 export async function liveOrders(store: Store, sheets: SheetsClient, today: string) {
   const days = tradingDays(LIVE_FROM, today);
   const states = await Promise.all(days.map((d) => loadState(store, d).catch(() => undefined)));
-  const orders = days.flatMap((d, i) => (states[i]?.orders ?? []).filter((o) => !/REJECT|CANCEL/i.test(o.status)).map((o) => ({ d, o, avgVol: states[i]!.list.find((x) => x.symbol === o.symbol)?.avgVol })));
+  const orders = days.flatMap((d, i) => (states[i]?.orders ?? []).filter((o) => !/REJECT|CANCEL|EXPIRE/i.test(o.status)).map((o) => ({ d, o, avgVol: states[i]!.list.find((x) => x.symbol === o.symbol)?.avgVol })));
+  const missed = days.flatMap((d, i) => (states[i]?.orders ?? []).filter((o) => outcomeOf(o).kind === 'missed').map((o) => ({ d, o })));
   const tabs = [...new Set(orders.map((x) => monthSheetTitle(x.d)))].filter((t) => MONTHS.some((m) => t.startsWith(m)));
   const journal: JournalTrade[] = [];
   const known = new Set((await sheets.listTabs()).map((t) => t.title));
@@ -142,5 +144,5 @@ export async function liveOrders(store: Store, sheets: SheetsClient, today: stri
     const { headers, rows } = await sheets.readAll(tab);
     journal.push(...journalTrades(headers, rows));
   }
-  return { orders, journal };
+  return { orders, missed, journal };
 }
