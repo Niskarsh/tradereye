@@ -1,4 +1,5 @@
-import { outcomeOf } from './outcome';
+import { filledOf, outcomeOf } from './outcome';
+import { parseIst } from '../live/time';
 import { DhanClient, DhanError, parseScripMaster, SCRIP_MASTER_URL, type Candles } from '../dhan';
 import { etfSymbols, WIDE_PRICE_MAX, WIDE_PRICE_MIN, WIDE_VOL_MIN } from '../ml/wide';
 import { wideVol } from '../ml/grid';
@@ -426,7 +427,15 @@ export const toScaler = (o: OrderRec): ScalerOrder => ({
 });
 
 /** one line of Dhan's trade list (GET /trades) */
-export interface TradeRow { orderId?: string | number; tradedQuantity?: number | string; tradedPrice?: number | string }
+export interface TradeRow { orderId?: string | number; tradedQuantity?: number | string; tradedPrice?: number | string; securityId?: string | number; transactionType?: string; createTime?: string; exchangeTime?: string }
+
+/** the executions of one entry: by Dhan's order id, else the stock's sells within 2 minutes of the order going out */
+function fillsOf(o: OrderRec, trades: TradeRow[]): TradeRow[] {
+  const byId = trades.filter((t) => o.orderId && String(t.orderId ?? '') === String(o.orderId));
+  if (byId.length) return byId;
+  return trades.filter((t) => String(t.securityId ?? '') === o.securityId && /^S/i.test(String(t.transactionType ?? ''))
+    && [t.exchangeTime, t.createTime].some((x) => { const at = parseIst(String(x ?? '')); return Number.isFinite(at) && Math.abs(at - o.sentAt) <= 120_000; }));
+}
 
 /**
  * Brings the day's orders up to date from trading-scaler's view of Dhan. `trades` (Dhan's trade list) decides how many
@@ -436,14 +445,14 @@ export interface TradeRow { orderId?: string | number; tradedQuantity?: number |
 export function reconcile(state: DayState, st: ScalerStatus, trades?: TradeRow[]): void {
   for (const o of state.orders) {
     const s = st.orders.find((x) => x.correlationId === o.correlationId);
-    if (!s) continue;
-    o.orderId = s.orderId || o.orderId;
-    const mine = (trades ?? []).filter((t) => o.orderId && String(t.orderId ?? '') === String(o.orderId));
-    const got = mine.reduce((a, t) => a + (Number(t.tradedQuantity) || 0), 0);
+    if (s) o.orderId = s.orderId || o.orderId;
+    const mine = fillsOf(o, trades ?? []);
+    const got = Math.min(o.qty, mine.reduce((a, t) => a + (Number(t.tradedQuantity) || 0), 0));
     if (got > 0) {
       o.filledQty = got; o.fromTrades = true; o.status = 'TRADED';
-      o.avgPrice = Math.round((mine.reduce((a, t) => a + (Number(t.tradedQuantity) || 0) * (Number(t.tradedPrice) || 0), 0) / got) * 100) / 100 || o.avgPrice;
+      o.avgPrice = Math.round((mine.reduce((a, t) => a + (Number(t.tradedQuantity) || 0) * (Number(t.tradedPrice) || 0), 0) / mine.reduce((a, t) => a + (Number(t.tradedQuantity) || 0), 0)) * 100) / 100 || o.avgPrice;
     }
+    if (!s) continue;
     // an immediate-or-cancel entry that filled in part ends CANCELLED with a position open: it took its place
     // (one that expired with nothing filled is the same as a cancelled one: no trade)
     const over = ['CANCELLED', 'EXPIRED'].includes(s.orderStatus);
@@ -462,4 +471,20 @@ export function reconcile(state: DayState, st: ScalerStatus, trades?: TradeRow[]
     const msg = `trading-scaler ${slotTime(istNow(a.at).min - 555)}: ${a.msg}`;
     if (!state.log.some((l) => l.msg === msg)) note(state, msg);
   }
+}
+
+/**
+ * The entries Dhan's trade list had nothing on (in the evening it can come back without them): the journal's own fills,
+ * logged live from that same list, decide. `held` gives the shares a trade really had (lib/algoLive/fills.ts).
+ */
+export function fillsFromJournal(state: DayState, held: (o: OrderRec) => number | undefined): string[] {
+  const fixed: string[] = [];
+  for (const o of state.orders) {
+    const q = o.fromTrades || o.status !== 'TRADED' ? undefined : held(o);
+    if (!q || q >= filledOf(o)) continue;
+    o.filledQty = q; o.fromTrades = true;
+    fixed.push(o.symbol);
+    if (!o.told) { o.told = true; note(state, `${o.symbol}: ${outcomeOf(o).text}`); }
+  }
+  return fixed;
 }

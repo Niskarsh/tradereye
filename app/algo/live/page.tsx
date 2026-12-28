@@ -213,7 +213,7 @@ export default function AlgoLivePage() {
     try {
       const r = await api('/api/algo-live/scaler', { action });
       if (action === 'ping') setScalerMsg(`trading-scaler is up (its clock ${clock(r.now)}, at most ${r.maxPerDay} orders a day${r.ip ? `, IP ${r.ip}` : ''})${(model?.rules.cap ?? 0) > r.maxPerDay ? ` · it allows fewer than the model's ${model!.rules.cap} a day: set BOT_MAX_PER_DAY=${model!.rules.cap} on the Trade Assistant machine` : ''}`);
-      else { setPositions(r.status.positions); setAlerts(r.status.alerts ?? []); setScalerMsg(action === 'squareoff' ? `Square-off: ${r.squareOff?.done?.join(', ') || 'nothing open'}${r.squareOff?.errors?.length ? ` · ${r.squareOff.errors.join('; ')}` : ''}` : `Read at ${clock(Date.now())}`); }
+      else { setPositions(r.status.positions); setAlerts(r.status.alerts ?? []); setScalerMsg(action === 'squareoff' ? `Square-off: ${r.squareOff?.done?.join(', ') || 'nothing open'}${r.squareOff?.errors?.length ? ` · ${r.squareOff.errors.join('; ')}` : ''}` : `Read at ${clock(Date.now())}${r.fills ? ` · ${r.fills}` : ''}`); }
       await refresh();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(''); }
   }, [api, refresh, model]);
@@ -612,6 +612,7 @@ export default function AlgoLivePage() {
                 <button className={btn} disabled={!token || !!busy} onClick={() => scalerCall('status')}>Refresh</button>
                 <button className={`${btn} border-data-red/60 text-data-red-text`} disabled={!token || !!busy} onClick={() => { if (confirm('Close every position the bot opened today, now, at market?')) scalerCall('squareoff'); }}>Square off now</button>
               </div>}>
+              {scalerMsg.startsWith('Read at') && <p className="text-[11px] text-ink-3">{scalerMsg}</p>}
               {alerts.length > 0 && (
                 <ul role="alert" className="space-y-1 rounded-lg border border-data-red/60 bg-data-red/10 p-2 text-xs text-data-red-text">
                   {[...alerts].reverse().map((a) => <li key={`${a.at}${a.msg}`} className="break-words"><b>{clock(a.at)}</b> · {a.msg}</li>)}
