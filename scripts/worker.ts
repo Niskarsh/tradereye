@@ -28,6 +28,7 @@ import type { WatchItem } from '../lib/book/sheet';
 import { openOrderSocket } from '../lib/live/orderSocket';
 import type { Switches, WorkerBeat } from '../lib/automation/switches';
 import { diffList, ist, jobShouldRun, memoFor, mergeList, nextToShed, T, within, type DayMemo } from '../lib/worker/plan';
+import { FeedHub } from '../lib/feed/hub';
 import { AppClient, BASE, readState, writeState } from '../lib/worker/app';
 
 const MAX_RSS_MB = Number(process.env.WORKER_MAX_RSS_MB ?? 700);
@@ -191,7 +192,8 @@ async function orderBook(t = ist()) {
       catch (e) { say(`Order Book: best 50 not saved: ${(e as Error).message}`); }
     }
   }
-  const rec = book.rec ??= new Recorder(app);
+  if (!book.rec) { book.rec = new Recorder(app); book.rec.onRaw = (kind, buf) => hub.tap(kind, buf); }
+  const rec = book.rec;
   if (rec.info.status !== 'recording' && rec.info.status !== 'loading') {
     const list = await savedList().catch(() => []);
     if (!list.length) { book.note = 'the saved list is empty'; return; }
@@ -227,6 +229,13 @@ async function orderBook(t = ist()) {
   }
 }
 
+// ------------------------------------------------------------------------------------- live prices for the open pages
+const hub = new FeedHub({ say, recorded: () => new Set(book.rec?.info.status === 'recording' ? book.rec.list.map((w) => `1:${w.securityId}`) : []) });
+async function startHub() {
+  // never in the way of the job itself: without it, only the pages' live prices are missing
+  try { await hub.start(); say('live prices for the open pages: on'); } catch (e) { say(`live prices for the open pages did not start: ${(e as Error).message}`); }
+}
+
 // ---------------------------------------------------------------------------------------------------------- the loop
 async function beat() {
   const b: WorkerBeat = {
@@ -250,6 +259,7 @@ async function tick() {
     await beat();
     if (!switches) return; // the app is not answering yet
     await ensureToken(t);
+    hub.setToken(token, token ? clientIdFromToken(token) ?? '' : '');
     await algoLive(t).catch((e) => say(`Algo Live step failed: ${(e as Error).message}`));
     if (switches.liveRecording && token && within(t, T.liveFrom, T.liveTo)) await startLive();
     else if (live.on) stopLive(within(t, T.liveFrom, T.liveTo) ? 'switched off' : 'market closed');
@@ -265,6 +275,7 @@ async function done(why: string) {
   leaving = true;
   say(`stopping: ${why}`);
   stopLive(why);
+  hub.stop();
   if (book.rec?.info.status === 'recording') await book.rec.stop().catch(() => undefined); // saves the last minutes
   await beat().catch(() => undefined);
   process.exit(0);
@@ -274,6 +285,7 @@ async function main() {
   if (!jobShouldRun(ist())) { console.log(`${ist().date} ${ist().hhmm} IST  not a market-day window (08:30-15:30 IST, Mon-Fri): nothing to do, exiting`); process.exit(0); }
   await signIn();
   say(`server job started (app ${BASE}, memory cap ${MAX_RSS_MB} MB)`);
+  await startHub();
   await tick();
   setInterval(() => void tick(), 15_000);
   process.on('SIGINT', () => void done('SIGINT'));

@@ -35,9 +35,18 @@ export class DayToken {
   private loginAt = -Infinity;
   constructor(private d: Deps) {}
 
+  /** the token as last read, for a request that came with the marker instead of a token (lib/live/guard.ts) */
+  get current(): string {
+    const t = this.last?.a.token ?? this.kept;
+    return t && (decodeJwt(t)?.expMs ?? Infinity) > this.d.now() ? t : '';
+  }
+  private kept = '';
+  /** right after a restart: read once, never a login, so open pages go on without a gap */
+  async warm(): Promise<void> { try { const r = await this.d.get(); if (r.token) this.kept ||= r.token; } catch { /* the first page asks again */ } }
+
   answer(): Promise<DayTokenAnswer> {
     if (this.last && this.d.now() - this.last.at < (this.last.a.token ? FRESH_MS : 2000)) return Promise.resolve(this.last.a);
-    this.busy ??= this.read().then((a) => { this.last = { at: this.d.now(), a }; return a; }).finally(() => { this.busy = null; });
+    this.busy ??= this.read().then((a) => { this.last = { at: this.d.now(), a }; if (a.token) this.kept = a.token; return a; }).finally(() => { this.busy = null; });
     return this.busy;
   }
 
@@ -45,7 +54,12 @@ export class DayToken {
     if (this.login) return { token: null, loggingIn: true };
     let r: ScalerToken;
     try { r = await this.d.get(); }
-    catch (e) { return { token: null, message: (e as Error).message }; }
+    catch (e) {
+      // Trade Assistant not answering for a moment (its own deploy): the token already known goes on
+      const known = this.last?.a.token ?? this.kept;
+      if (known && (decodeJwt(known)?.expMs ?? Infinity) > this.d.now() + 60_000) return { token: known };
+      return { token: null, message: (e as Error).message };
+    }
     const t = r.token;
     if (t && (decodeJwt(t)?.expMs ?? Infinity) > this.d.now() + 60_000) {
       if (this.good.token === t && this.d.now() - this.good.at < CHECK_MS) return { token: t };
@@ -53,6 +67,7 @@ export class DayToken {
       if (v === 'ok') this.good = { token: t, at: this.d.now() };
       // no answer proves nothing: the token is used
       if (v !== 'bad') return { token: t };
+      this.kept = '';
       return this.logIn(t);
     }
     if (r.configured === false) return { token: null, message: 'Trade Assistant has no DHAN_TOTP_SECRET: it cannot log in by itself.' };

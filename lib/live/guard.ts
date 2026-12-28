@@ -2,11 +2,15 @@ import { NextResponse } from 'next/server';
 import { DhanClient, DhanError, clientIdFromToken } from '../dhan';
 import { SheetsApiError } from '../sheetsApi';
 import { ownerRequired } from '../auth/owner';
+import { dayToken } from '../auth/dayToken';
+import { SERVER_TOKEN } from '../auth/serverToken';
 
 /** Reads the Dhan token from the request. It is sent in a header, never in a URL, and never logged. */
 export function tokenFrom(req: Request): string {
   const h = req.headers.get('x-dhan-token') ?? req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? '';
-  return h.trim();
+  const t = h.trim();
+  // a signed-in page has no Dhan token: it asks for the server's own. Every caller checks the owner's session first.
+  return t === SERVER_TOKEN ? dayToken().current : t;
 }
 
 export type Guarded = { ok: true; token: string; clientId?: string; dhan: DhanClient } | { ok: false; res: NextResponse };
@@ -46,7 +50,7 @@ export function guard(req: Request): Guarded {
   const denied = ownerRequired(req);
   if (denied) return { ok: false, res: denied };
   const token = tokenFrom(req);
-  if (!token) return { ok: false, res: NextResponse.json({ error: 'TOKEN_MISSING', message: 'Paste your Dhan access token first.' }, { status: 401 }) };
+  if (!token) return { ok: false, res: NextResponse.json({ error: 'TOKEN_MISSING', message: 'The server has no Dhan login right now. It is asked again within a minute.' }, { status: 401 }) };
   const clientId = clientIdFromToken(token);
   const allowed = process.env.ALLOWED_DHAN_CLIENT_ID?.trim();
   if (allowed && clientId !== allowed) {

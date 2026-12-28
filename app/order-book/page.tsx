@@ -2,6 +2,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { parseSymbols, RECORD_CHANNEL, RECORD_PARAM, type RecordMsg } from '@/lib/book/recordCmd';
 import { Bell, BellOff, BellRing, ChevronLeft, ChevronRight, ImagePlus, Loader2, Maximize2, Minimize2, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { RelaySocket } from '@/lib/feed/relaySocket';
 import { useAuth } from '@/context/AuthContext';
 import { TokenBar } from '@/components/auth/TokenBar';
 import { BookChart, type AlertMark } from '@/components/book/BookChart';
@@ -65,7 +66,7 @@ export default function OrderBookPage() {
   const tokenRef = useRef(token); tokenRef.current = token;
   const api = useCallback((path: string, init: RequestInit = {}) => fetch(path, { ...init, headers: { ...(init.headers as Record<string, string> ?? {}), 'x-dhan-token': tokenRef.current } }), []);
   const rec = useRef<Recorder | null>(null);
-  if (!rec.current) rec.current = new Recorder(api);
+  if (!rec.current) rec.current = new Recorder(api, { socket: (kind) => new RelaySocket(kind) as unknown as WebSocket });
   const [info, setInfo] = useState<RecInfo>(rec.current.info);
   const [list, setList] = useState<WatchItem[]>([]);
   const [listMsg, setListMsg] = useState('');

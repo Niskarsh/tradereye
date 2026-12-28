@@ -26,7 +26,7 @@ The switches live in S3 (`setups/live/automation.json`, `lib/automation/switches
 reads and changes them and takes the job's status every 15 s. Failures reach the phone through Trade Assistant's ntfy
 (`NTFY_TOPIC` there).
 
-**The open pages while the job runs:** Order Book shows the live book from its own feed but saves nothing (the job saves);
+**The open pages while the job runs:** Order Book shows the live book (the server's feed) but saves nothing (the job saves);
 if the job stops, a red bar offers "Record from this tab". The Live page only shows (it never clears the logs while the job
 records). Algo Live's 09:25 send to an Order Book tab is skipped. Opening the pages is optional; they are the backup.
 
@@ -34,14 +34,20 @@ records). Algo Live's 09:25 send to an Order Book tab is skipped. Opening the pa
 so no more phone alerts for it).
 
 **One Dhan login (28 Dec 2026):** signed in with Google, every page uses the server's own Dhan token
-(`/api/auth/dhan-token`, `lib/auth/dayToken.ts`, `context/AuthContext.tsx`), asked for again every minute and kept in the
-page's memory only. If Trade Assistant has none (a weekend, say) a signed-in page makes it log in, at most once in 5
+(`/api/auth/dhan-token`, `lib/auth/dayToken.ts`, `context/AuthContext.tsx`), asked for again every minute and never handed to a page. If Trade Assistant has none (a weekend, say) a signed-in page makes it log in, at most once in 5
 minutes and only with Dhan auto-login on. The Dhan login page is only the backup for when the server has no token. The
-server's token cannot be renewed from a page: that would kill the one Algo Live trades with. The Order Book's live screen
-and Charts still open their own price feeds, with this token.
+server's token cannot be renewed from a page: that would kill the one Algo Live trades with. No page has the token: it sends the word `server` in
+its place (`lib/auth/serverToken.ts`) and the server swaps in its own (`lib/live/guard.ts`).
 
-Dhan sockets: the job's recorder uses 1 market feed + 1 depth-20, the engine 1 market feed, a viewing Order Book tab 1 + 1,
-Charts 1: within Dhan's 5 per kind.
+**Live prices come from the server (28 Dec 2026):** no page connects to Dhan. The server job passes on what it receives
+(`lib/feed/hub.ts`, on 127.0.0.1:3011) through `/api/feed/stream`; pages read it as if it were Dhan's own socket
+(`lib/feed/relaySocket.ts`). The Order Book gets the recorder's packets (no extra connection); Charts on all devices share
+one connection, open only while one is used. Trading first: nothing runs when no page is open, packets go out in batches
+of 50 ms, and they wait from 1 s before to 3 s after each 09:25-10:55 close. So live prices need the server job: outside
+08:40-15:30 IST pages show saved data. With the job down, "Record from this tab" has no feed either.
+
+Dhan sockets, however many devices are open: the job's recorder 1 market feed + 1 depth-20, the engine 1 market feed (until
+11:05), Charts 1 shared, and 1 + 1 only for Order Book stocks the recorder does not have. Dhan allows 5 per kind.
 Until 28 Dec 2026 the recorder left 2 more connections open for every stock taken off its list (the 09:25 change to the
 best 50: dozens), and Dhan drops the oldest above 5: Algo Live's feed (tests/recorderSockets.test.ts).
 

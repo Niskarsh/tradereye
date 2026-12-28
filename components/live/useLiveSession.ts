@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { openOrderSocket, type SocketState } from '@/lib/live/orderSocket';
+import { SERVER_TOKEN } from '@/lib/auth/serverToken';
 import type { SyncResult } from '@/lib/live/sync';
 
 export type SessionState = 'off' | 'starting' | 'running' | 'ended';
@@ -106,7 +107,7 @@ export function useLiveSession(token: string) {
   /** watchOnly (23 Dec 2026): the server job records (scripts/worker.ts): show only, no order feed forwarded (it would log every event twice) */
   const [watchOnly, setWatchOnly] = useState(false);
   const start = useCallback(async (opts: { watchOnly?: boolean } = {}) => {
-    if (!token) { setError('Paste your Dhan token first.'); return; }
+    if (!token) { setError('The server has no Dhan login yet.'); return; }
     setState('starting'); setError('');
     try {
       const p = await call<Profile & { clientId: string }>('/api/live/profile', token);
@@ -114,7 +115,9 @@ export function useLiveSession(token: string) {
       alive.current = true;
       setState('running');
       setWatchOnly(!!opts.watchOnly);
-      if (!opts.watchOnly) sock.current = openOrderSocket({
+      // the server's Dhan login never reaches this page, so no order socket from here: the poll above has everything
+      if (token === SERVER_TOKEN) setWs('failed');
+      else if (!opts.watchOnly) sock.current = openOrderSocket({
         token, clientId: p.clientId,
         onState: (s, d) => { setWs(s); if (s === 'failed' && d) setError(d); },
         onMessage: (m) => {

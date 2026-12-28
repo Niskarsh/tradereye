@@ -1,11 +1,11 @@
 'use client';
-import { disconnectCode, disconnectReason, FEED_URL } from '../book/feed';
+import { RelaySocket } from '../feed/relaySocket';
 
 /**
  * Live prices for the Charts page, shared by every tradereye tab in this browser.
  *
- * Dhan allows 5 data websockets per account and the Order Book recorder already uses two, so the charts must not open
- * one per chart or per tab. One tab (whichever holds the Web Lock) opens a single feed socket and passes the prices to
+ * (28 Dec 2026) They come from the server (lib/feed/hub.ts), never from Dhan directly. One stream per browser, not one
+ * per chart or per tab: one tab (whichever holds the Web Lock) opens it and passes the prices to
  * the other tabs over a BroadcastChannel; when that tab closes, the lock moves to another chart tab, which takes over.
  * The socket is only open on weekdays 09:00-15:35 IST.
  */
@@ -56,16 +56,16 @@ class SharedFeed {
   private started = false;
   private leader = false;
   private token = '';
-  private clientId = '';
   // leader only
   private wants = new Map<string, { items: FeedItem[]; at: number }>();
-  private ws: WebSocket | null = null;
+  private ws: RelaySocket | null = null;
   private subscribed = new Set<string>();
   private attempt = 0;
 
-  setToken(token: string, clientId: string | undefined) {
-    const changed = token !== this.token;
-    this.token = token; this.clientId = clientId ?? '';
+  /** signed in, with a Dhan login on the server (the value itself is not used here) */
+  setToken(token: string) {
+    const changed = !!token !== !!this.token;
+    this.token = token;
     if (changed && this.leader) this.reconnect();
   }
 
@@ -132,11 +132,11 @@ class SharedFeed {
   private tick() {
     const now = Date.now();
     for (const [t, w] of this.wants) if (t !== tabId && now - w.at > 45_000) this.wants.delete(t);
-    const need = this.union().length > 0 && feedHours(now) && !!this.token && !!this.clientId;
+    const need = this.union().length > 0 && feedHours(now) && !!this.token;
     if (need && !this.ws) { this.connect(); return; }
     if (need) return;
     if (this.ws) this.close();
-    const message = !this.token ? 'Log in to Dhan for live prices' : !feedHours(now) ? 'Market closed' : undefined;
+    const message = !this.token ? 'The server has no Dhan login yet' : !feedHours(now) ? 'Market closed' : undefined;
     const state = feedHours(now) ? 'off' : 'closed';
     if (this.status.state !== state || this.status.message !== message) this.setStatus({ state, message });
   }
@@ -150,7 +150,7 @@ class SharedFeed {
   private syncSubs() {
     if (!this.leader) return;
     if (!this.ws) { this.tick(); return; }
-    if (this.ws.readyState !== WebSocket.OPEN) return;
+    if (this.ws.readyState !== 1) return;
     const fresh = this.union().filter((i) => !this.subscribed.has(`${i.segment}:${i.securityId}`));
     if (!fresh.length) return;
     // indices only send ticker packets; stocks get full packets (price, day volume and the best bid / ask)
@@ -166,35 +166,30 @@ class SharedFeed {
 
   private connect() {
     this.setStatus({ state: 'connecting' });
-    const qs = `token=${encodeURIComponent(this.token)}&clientId=${encodeURIComponent(this.clientId)}&authType=2`;
-    const ws = new WebSocket(`${FEED_URL}?version=2&${qs}`);
-    ws.binaryType = 'arraybuffer';
+    const ws = new RelaySocket('chart');
     this.ws = ws;
     this.subscribed.clear();
-    ws.onopen = () => { this.attempt = 0; this.setStatus({ state: 'live' }); this.syncSubs(); };
+    ws.onopen = () => { this.setStatus({ state: 'live' }); this.syncSubs(); };
     ws.onmessage = (e) => {
-      if (!(e.data instanceof ArrayBuffer)) return;
-      const dc = disconnectCode(e.data, 'feed');
-      if (dc !== undefined) { this.setStatus({ state: 'error', message: `Live prices: ${disconnectReason(dc)}` }); return; }
+      this.attempt = 0;
       for (const q of parseQuotes(e.data, Date.now())) { this.deliver(q); this.post({ k: 'q', q }); }
     };
-    ws.onclose = () => {
+    ws.onclose = (e) => {
       if (this.ws !== ws) return;
       this.ws = null;
       this.subscribed.clear();
       if (!feedHours() || !this.union().length) return;
-      this.setStatus({ state: 'connecting', message: 'Reconnecting' });
+      this.setStatus({ state: 'connecting', message: e.reason ? `Reconnecting: ${e.reason}` : 'Reconnecting' });
       const wait = Math.min(30_000, 1000 * 2 ** this.attempt++);
       setTimeout(() => { if (!this.ws && this.leader) this.tick(); }, wait);
     };
-    ws.onerror = () => this.setStatus({ state: 'error', message: 'Live price connection dropped (reconnecting)' });
   }
 
   private close() {
     const ws = this.ws;
     this.ws = null;
     this.subscribed.clear();
-    if (ws) { try { ws.send(JSON.stringify({ RequestCode: 12 })); } catch { /* not open */ } ws.close(); }
+    ws?.close();
   }
 
   private reconnect() { this.close(); this.tick(); }

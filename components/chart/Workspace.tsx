@@ -170,7 +170,7 @@ export function Workspace({ initialSymbol, algoDate }: { initialSymbol?: string;
   // phone: Algo Live's panel is a sheet, opened by the Algo button (the chart gets the screen otherwise)
   const [sheet, setSheet] = useState(false);
 
-  useEffect(() => { sharedFeed.setToken(token, clientId); }, [token, clientId]);
+  useEffect(() => { sharedFeed.setToken(token); }, [token]);
   useEffect(() => { const off = sharedFeed.onStatus(setFeed); return () => { off(); }; }, []);
 
   // the layout: this browser's copy first, then S3's; ?symbol= wins
