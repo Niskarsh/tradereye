@@ -73,8 +73,13 @@ export class Recorder {
 
   /** false: view only (the server records): nothing is written to S3 */
   saves: boolean;
-  constructor(private api: (path: string, init?: RequestInit) => Promise<Response>, opts: { saves?: boolean } = {}) {
+  /** every packet from Dhan as it came, before it is read here (the server passes them on to the open pages) */
+  onRaw?: (kind: 'depth' | 'feed', buf: ArrayBuffer) => void;
+  /** pages: the feed borrowed from the server (lib/feed/relaySocket.ts); the server job: straight from Dhan */
+  private socket?: (kind: 'depth' | 'feed') => WebSocket;
+  constructor(private api: (path: string, init?: RequestInit) => Promise<Response>, opts: { saves?: boolean; socket?: (kind: 'depth' | 'feed') => WebSocket } = {}) {
     this.saves = opts.saves !== false;
+    this.socket = opts.socket;
     this.probe.onSnapshot = (snap) => { this.set({}); void this.saveSnapshot(snap); };
     this.outcomes.onFinish = () => { void this.saveOutcomes(); };
   }
@@ -284,12 +289,13 @@ export class Recorder {
     const open = (url: string, code: 17 | 23, onMsg: (b: ArrayBuffer) => void, attempt = 0) => {
       if (!this.running || gen !== this.gen) return;
       const kind = code === 23 ? 'depth' : 'feed';
-      const ws = new WebSocket(url);
+      const ws = this.socket ? this.socket(kind) : new WebSocket(url);
       ws.binaryType = 'arraybuffer';
       ws.onopen = () => { attempt = 0; this.lastMsg[kind] = Date.now(); this.probe.event(kind, 'open'); this.sendSubs(ws, code, this.list); };
       ws.onmessage = (e) => {
         if (!(e.data instanceof ArrayBuffer) || gen !== this.gen) return;
         this.lastMsg[kind] = Date.now();
+        this.onRaw?.(kind, e.data);
         if (kind === 'depth') this.probe.depthMessage(e.data, new Set(this.list.map((w) => w.securityId)));
         else this.probe.feedMessage(e.data);
         const dc = disconnectCode(e.data, kind);
@@ -301,7 +307,7 @@ export class Recorder {
         this.sockets = this.sockets.filter((s) => s !== ws);
         if (this.running && gen === this.gen) setTimeout(() => open(url, code, onMsg, attempt + 1), Math.min(30_000, 1000 * 2 ** attempt));
       };
-      ws.onerror = () => this.set({ error: 'Dhan feed connection dropped (reconnecting).' });
+      ws.onerror = (e) => this.set({ error: `Live feed dropped (reconnecting)${this.socket && e instanceof Error ? `: ${e.message}` : ''}.` });
       this.sockets.push(ws);
     };
     this.lastMsg = { depth: Date.now(), feed: Date.now() };

@@ -2,12 +2,13 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import { deleteCookie } from 'cookies-next';
 import { decodeJwt } from '@/lib/live/time';
+import { SERVER_TOKEN } from '@/lib/auth/serverToken';
 import { useSession } from './SessionContext';
 
 /**
- * The Dhan access token, one place for the whole app. (28 Dec 2026) Signed in with Google, it comes from the server
- * (/api/auth/dhan-token: the same one Algo Live trades with), kept in this page's memory only and asked for again every
- * minute, so a new one is picked up by itself. Only when the server has none does a token made by hand on the Dhan login
+ * The Dhan login, one place for the whole app. (28 Dec 2026) Signed in with Google, the server's own login is used and its
+ * token never comes here: `token` is then only the marker SERVER_TOKEN, which the server swaps for the real one
+ * (lib/live/guard.ts). Whether the server is logged in is asked every minute (/api/auth/dhan-token). Only when the server has none does a token made by hand on the Dhan login
  * page count; that one is kept in this browser's localStorage.
  */
 interface AuthContextType {
@@ -35,7 +36,7 @@ const expired = (t: string) => { const exp = decodeJwt(t)?.expMs; return !!exp &
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { status } = useSession();
-  const [server, setServer] = useState('');
+  const [server, setServer] = useState<{ clientId?: string; expiresAtMs?: number } | null>(null);
   const [manual, setManual] = useState('');
   const [serverNote, setServerNote] = useState('');
   const [isLoading, setIsLoading] = useState(true);
@@ -55,7 +56,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // the server's
   useEffect(() => {
     if (status === 'loading') return;
-    if (status !== 'owner') { setServer(''); setIsLoading(false); return; }
+    if (status !== 'owner') { setServer(null); setIsLoading(false); return; }
     let gone = false, timer: ReturnType<typeof setTimeout> | undefined, asking = false;
     const ask = async () => {
       if (asking) return;
@@ -65,12 +66,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const r = await fetch('/api/auth/dhan-token', { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const j = await r.json() as { token: string | null; loggingIn?: boolean; message?: string };
+        const j = await r.json() as { connected: boolean; clientId?: string; expiresAtMs?: number; loggingIn?: boolean; message?: string };
         if (gone) return;
-        setServer(j.token ?? '');
-        setServerNote(j.token ? '' : j.loggingIn ? 'The server is logging in to Dhan…' : j.message ?? 'The server has no Dhan token.');
+        setServer((old) => (!j.connected ? null : old && old.expiresAtMs === j.expiresAtMs && old.clientId === j.clientId ? old : { clientId: j.clientId, expiresAtMs: j.expiresAtMs }));
+        setServerNote(j.connected ? '' : j.loggingIn ? 'The server is logging in to Dhan…' : j.message ?? 'The server has no Dhan token.');
         if (j.loggingIn) next = LOGIN_POLL_MS;
-        if (j.token) write(''); // one token only: an old one made by hand is dropped, here and in the other tabs
+        if (j.connected) write(''); // one token only: an old one made by hand is dropped, here and in the other tabs
       } catch { /* the server restarting (a deploy): what this page has stays, asked again soon */ next = 10_000; }
       finally { asking = false; if (!gone) { setIsLoading(false); timer = setTimeout(() => void ask(), next); } }
     };
@@ -82,22 +83,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => { gone = true; clearTimeout(timer); document.removeEventListener('visibilitychange', seen); };
   }, [status]);
 
-  const token = server || manual;
+  const token = server ? SERVER_TOKEN : manual;
+  const mine = !server && manual ? decodeJwt(manual) : null;
+  const exp = server ? server.expiresAtMs : mine?.expMs;
   // the moment it expires: the server is asked for the new one, one made by hand is dropped
   useEffect(() => {
-    const exp = token ? decodeJwt(token)?.expMs : undefined;
     if (!exp) return;
-    const end = () => { if (server) { setServer(''); askNow.current(); } else { write(''); setManual(''); } };
+    const end = () => { if (server) { setServer(null); askNow.current(); } else { write(''); setManual(''); } };
     const id = setTimeout(end, Math.max(0, Math.min(exp - Date.now(), 2_147_000_000)));
     return () => clearTimeout(id);
-  }, [token, server]);
+  }, [exp, server]);
 
   const setToken = useCallback((t: string) => { const v = t.trim(); write(v); setManual(v); askNow.current(); }, []);
   const clearToken = useCallback(() => { write(''); setManual(''); }, []);
-  const info = token ? decodeJwt(token) : null;
 
   return (
-    <AuthContext.Provider value={{ token, setToken, clearToken, isLoading, fromServer: !!server, serverNote, expiresAtMs: info?.expMs, clientId: info?.dhanClientId }}>
+    <AuthContext.Provider value={{ token, setToken, clearToken, isLoading, fromServer: !!server, serverNote, expiresAtMs: exp, clientId: server ? server.clientId : mine?.dhanClientId }}>
       {children}
     </AuthContext.Provider>
   );
