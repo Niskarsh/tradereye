@@ -77,10 +77,11 @@ The strategy iteration 10 picked, traded with real money; from Dec 2026 the page
 3. **Arm** before 09:35 if you want the bot to trade. Not armed, it only shows what it would do.
 4. **09:35–10:55**: the engine decides each close about a second after it (the status line under Check
    trading-scaler says "Live-feed engine: live" and how long the last close took).
-   - A pick is sent within 4 minutes of its close or not at all, at the no-chase price or better.
+   - A pick is sent within **30 seconds** of its close or not at all (`MAX_LATE_S`, 28 Dec 2026; 4 minutes before), at the
+     no-chase price or better. Later, the log says "4 picks SKIPPED, 114 s late"; skipped picks take no place in the day.
    - At most 2 trades a day; a rejected or unfilled order frees its place.
-   - Open the page once in the morning (that hands the engine the token). If the engine is not live, the page runs the
-     closes itself, so keep it open then.
+   - If the engine is not live, an open page runs the closes itself, fetching every stock from Dhan. On TP2's list that
+     takes longer than 30 seconds, so it then mostly shows the picks without sending them.
 5. **15:15**: trading-scaler closes whatever is still open. The page does it again at 15:16 if it is open. **Square
    off now** closes everything at once.
 
@@ -91,7 +92,8 @@ the stop that still pays charges and usual slippage (`lib/algoLive/levels.ts`). 
 
 ## If something goes wrong
 
-- **The page shows an error at a close**: it tries again every 20 seconds until 4 minutes after the close.
+- **The page shows an error at a close**: it tries again every 20 seconds until 4 minutes after the close, but sends orders
+  only in the first 30 seconds.
 - **"No live model" or "model for another month"**: run the Algo Live model workflow.
 - **trading-scaler unreachable**: check pm2 on EC2 (`pm2 logs dhan-trading-bot`). Orders already placed keep their
   stop and target at Dhan.
