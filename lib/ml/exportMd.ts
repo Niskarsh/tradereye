@@ -9,6 +9,7 @@ import type { Iter26 } from './iter26';
 import type { Iter27 } from './iter27';
 import type { Iter28 } from './iter28';
 import type { Iter29 } from './iter29';
+import type { Iter31 } from './iter31';
 /**
  * One Algo Lab iteration as a Markdown file, for pasting into a chat with Claude: everything the Algo Lab page shows for
  * every version (not only the one open on screen). Built from the same JSON the page loads, so nothing new is fetched.
@@ -86,7 +87,7 @@ export interface ExportIter19 {
   intradayMissing?: string;
 }
 export interface ExportMl {
-  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; iter21?: Iter21; iter22?: Iter22; iter23?: Iter23; iter24?: Iter24; iter25?: Iter25; iter26?: Iter26; iter27?: Iter27; iter28?: Iter28; iter29?: Iter29; runId: string; code?: string | null; createdAt: number; changes?: string[];
+  iteration: number; iter17?: ExportIter17; iter18?: ExportIter18; iter19?: ExportIter19; iter20?: Iter20; iter21?: Iter21; iter22?: Iter22; iter23?: Iter23; iter24?: Iter24; iter25?: Iter25; iter26?: Iter26; iter27?: Iter27; iter28?: Iter28; iter29?: Iter29; iter31?: Iter31; runId: string; code?: string | null; createdAt: number; changes?: string[];
   period?: { from: string; to: string }; examFrom?: string; rows?: number; stocks?: number; days?: number; narrowStocks?: number;
   setup?: { maxPerDay?: number; maxPerSide?: number; riskInr?: number; trainMonths?: number; valMonths?: number };
   best?: string; locked?: string; strategies: Strat[];
@@ -481,7 +482,28 @@ function iter29Md(raw: ExportMl, x: Iter29): string {
   ].filter(Boolean).join('\n\n') + '\n';
 }
 
+/** iteration 31: position size by confidence */
+function iter31Md(raw: ExportMl, x: Iter31): string {
+  const when = new Date(raw.createdAt).toISOString().slice(0, 16).replace('T', ' ');
+  const pc = (v: number | null) => (v === null ? '–' : `${(v * 100).toFixed(0)}%`);
+  return [
+    `# Algo Lab iteration ${raw.iteration} — run ${raw.runId}`,
+    `- Run: ${when} UTC · code ${raw.code ?? '–'}${x.period ? `\n- Data: ${x.period.from} to ${x.period.to} · ${x.stocks ?? '–'} stocks (₹250–1000) · draws: ${x.draws.join(', ')}` : ''}`,
+    '## What changed\n' + (raw.changes ?? []).map((c) => `- ${c}`).join('\n'),
+    `## Verdict (rule fixed before the run)\n**${x.verdict.outcome}**: ${x.verdict.message}`,
+    `## Does a higher score win more? (${x.score.knows ? 'yes' : 'not reliably'}: rank correlation ${f(x.score.corr, 3)}, t ${f(x.score.t, 1)})\n` + table(['Score fifth (5 = highest)', 'Trades', 'Won', 'R/trade'], x.score.rows.map((y) => [String(y.fifth), String(y.n), pc(y.win), y.netR === null ? '–' : r(y.netR)])),
+    '## Every sizing (R of full risk, after costs)\n' + table(
+      ['id', 'Sizing', 'Average size', 'Trades below 1×', 'R per R risked: decide', 'exam', 'untouched', 'Beats random twins', 'R/month all', 'Deepest drop', 'R/month at full size\'s drop', 'Decide R/month', 'Draws (decide R per R risked)', 'Rule'],
+      x.table.map((y) => [y.id, y.name, y.size ? `${f(y.size.mean)}×` : '1×', y.size ? pc(y.size.half) : '–', f(y.perRisked.dev, 3), y.exam.n ? f(y.perRisked.exam, 3) : '–', y.perRisked.untouched === null ? '–' : `${f(y.perRisked.untouched, 3)} (${y.untouched.n})`,
+        pc(y.twins), f(y.all.rMonth), `${f(y.all.maxDD, 1)}R`, f(y.atSameDrop), `${f(y.dev.rMonth)} (${y.dev.n})`, Object.entries(y.draws).map(([k, d]) => `${k} ${f(d, 3)}`).join(', '),
+        y.id === x.control ? 'control' : x.versions.find((v) => v.id === y.id)?.pass ? 'PASS' : 'fail'])),
+    '## The rule, version by version\n' + x.versions.map((v) => `- **${v.id}** (${v.pass ? 'PASS' : 'fail'}): ${v.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}`).join(' · ')}`).join('\n'),
+    '## R by month\n' + x.table.map((y) => `- ${y.id}: ${Object.entries(y.byMonth).map(([m, v]) => `${m} ${f(v, 1)}R`).join(' · ')}`).join('\n'),
+  ].filter(Boolean).join('\n\n') + '\n';
+}
+
 export function mlToMarkdown(raw: ExportMl): string {
+  if (raw.iter31) return iter31Md(raw, raw.iter31);
   if (raw.iter29) return iter29Md(raw, raw.iter29);
   if (raw.iter28) return iter28Md(raw, raw.iter28);
   if (raw.iter27) return iter27Md(raw, raw.iter27);

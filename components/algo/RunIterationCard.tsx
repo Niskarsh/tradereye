@@ -18,10 +18,12 @@ import { I26_ITERATION, I26_QUESTION } from '@/lib/ml/iter26Meta';
 import { I27_ITERATION, I27_QUESTION } from '@/lib/ml/iter27Meta';
 import { I28_ITERATION, I28_QUESTION } from '@/lib/ml/iter28Meta';
 import { I29_ITERATION, I29_QUESTION } from '@/lib/ml/iter29Meta';
+import { I31_ITERATION, I31_QUESTION } from '@/lib/ml/iter31Meta';
 import { iterLabel } from '@/lib/ml/iterNames';
 
 /** Iterations the Run button can start, newest first. A new iteration goes at the top of this list, and its name in lib/ml/iterNames.ts. */
 export const RUNNABLE = [
+  { iteration: I31_ITERATION, route: '/api/algo/iter31', question: I31_QUESTION },
   { iteration: I29_ITERATION, route: '/api/algo/iter29', question: I29_QUESTION },
   { iteration: I28_ITERATION, route: '/api/algo/iter28', question: I28_QUESTION },
   { iteration: I27_ITERATION, route: '/api/algo/iter27', question: I27_QUESTION },
@@ -100,8 +102,8 @@ export function RunIterationCard({ onDone }: { onDone: () => void }) {
   // (only iterations whose route allows it, 23 on; an older one still waits for any other run to finish)
   const others = RUNNABLE.filter((r) => r.iteration !== cur.iteration && infos[r.iteration]?.active);
   const alongside = cur.iteration >= 23;
-  // iterations 27 to 29 use only data already built (no Dhan): nothing blocks them
-  const downloading = cur.iteration === I27_ITERATION || cur.iteration === I28_ITERATION || cur.iteration === I29_ITERATION ? undefined : alongside ? others.find((r) => !/dataset done/i.test(infos[r.iteration]?.status?.phase ?? '')) : others[0];
+  // iterations 27 to 31 use only data already built (no Dhan): nothing blocks them
+  const downloading = cur.iteration === I27_ITERATION || cur.iteration === I28_ITERATION || cur.iteration === I29_ITERATION || cur.iteration === I31_ITERATION ? undefined : alongside ? others.find((r) => !/dataset done/i.test(infos[r.iteration]?.status?.phase ?? '')) : others[0];
   const training = alongside && !downloading ? others : [];
 
   return (
