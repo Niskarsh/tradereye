@@ -4,6 +4,7 @@ import {
   type DayState, type OrderRec, type ScoreResult, type Settings, type TickLog,
 } from './engine';
 import type { LiveModel } from './model';
+import { outcomeOf } from './outcome';
 import { scaler, type ScalerStatus } from './scaler';
 import { liveStore } from './store';
 
@@ -28,6 +29,25 @@ export async function decidedTick(date: string, k: number): Promise<{ tick: Tick
   const s = await loadState(liveStore, date);
   const t = s.ticks[String(k)];
   return t ? { tick: t, state: s } : null;
+}
+
+/** how long after its orders went out a close looks at what became of them: by then their stops and targets are in, so this
+ * never competes with them for Dhan's rate limit; the second look only if one had no answer yet */
+const SETTLE_MS = [30_000, 90_000];
+
+/** (28 Dec 2026) what Dhan filled, saved with the page closed too: the last close's orders were never looked at again */
+function settleLater(token: string, date: string, ids: string[], i = 0): void {
+  if (i >= SETTLE_MS.length) return;
+  const t = setTimeout(() => {
+    void (async () => {
+      const st = await scaler.status(token);
+      const s = await loadState(liveStore, date); // after the read, so nothing saved meanwhile is lost
+      reconcile(s, st);
+      await saveState(liveStore, s);
+      if (s.orders.some((o) => ids.includes(o.correlationId) && outcomeOf(o).kind === 'pending')) settleLater(token, date, ids, i + 1);
+    })().catch(() => settleLater(token, date, ids, i + 1));
+  }, SETTLE_MS[i]);
+  t.unref?.();
 }
 
 export interface CloseInput {
@@ -102,6 +122,7 @@ export async function decideClose(c: CloseInput): Promise<{ tick: TickLog; state
         for (const o of recs) { o.status = 'UNKNOWN'; o.error = (e as Error).message; }
         note(s, `sending failed: ${(e as Error).message}`);
       }
+      settleLater(c.token, date, recs.map((o) => o.correlationId));
     }
     await saveState(liveStore, s);
     return { tick: log, state: s, already: false };

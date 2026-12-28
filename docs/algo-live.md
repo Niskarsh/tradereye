@@ -187,6 +187,19 @@ The **Me vs Algo** card on My Setups (under Backtest vs live) lists every filled
 how far it got toward the target while you were in, and what the untouched stop and target would have done. It is read
 only and uses data already kept (`lib/algoLive/meVsAlgo.ts`). Vetoed picks are not in it yet.
 
+## Fills and misses (28 Dec 2026)
+
+The entry is immediate-or-cancel at the no-chase price, so it can fill in part or not at all, and Dhan then shows the rest
+as cancelled. `lib/algoLive/outcome.ts` says which it was in plain words, on the Orders card, in the day's log (once) and
+in Charts' algo panel.
+- `OrderRec.filledQty` is what Dhan filled; `qty` stays what was asked for. Use `filledOf(order)` for anything in rupees.
+  Orders kept before this have no count: the journal's `PeakQty` stands in when it is smaller than the order.
+- It is read back 30 s after each close's orders (again at 90 s if one had no answer), page open or not. **Refresh** on
+  the Orders card reads it again the same day.
+- Me vs Algo counts a part fill at the shares that filled. **Fills missed**, under it, lists the shares the rule did not
+  get and what they would have made (an estimate): whether no-chase saves money or costs it.
+- The rule itself, the orders and trading-scaler are unchanged.
+
 ## Reviewing an Algo Live trade
 
 "Review this trade" in the journal knows when Algo Live placed the trade (same stock, a short, sent within 10 minutes of

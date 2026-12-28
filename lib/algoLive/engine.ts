@@ -1,3 +1,4 @@
+import { outcomeOf } from './outcome';
 import { DhanClient, DhanError, parseScripMaster, SCRIP_MASTER_URL, type Candles } from '../dhan';
 import { etfSymbols, WIDE_PRICE_MAX, WIDE_PRICE_MIN, WIDE_VOL_MIN } from '../ml/wide';
 import { wideVol } from '../ml/grid';
@@ -66,6 +67,8 @@ export interface OrderRec {
   risk?: number;
   symbol: string; securityId: string; slot: number; pred: number; price: number; adr: number; qty: number; stop: number; target: number;
   correlationId: string; sentAt: number; orderId?: string; status: string; error?: string; avgPrice?: number;
+  /** (28 Dec 2026) the shares Dhan says it filled (`qty` stays what was asked for), and the log was told what became of it */
+  filledQty?: number; told?: boolean;
   /** (8 Dec 2026) the entry's worst price: a LIMIT, immediate-or-cancel, NO_CHASE_ADR of the daily range below the close */
   limit?: number;
   /** (16 Dec 2026) the tick its prices are on, only when coarser than 0.05 */
@@ -427,9 +430,15 @@ export function reconcile(state: DayState, st: ScalerStatus): void {
     if (!s) continue;
     o.orderId = s.orderId || o.orderId;
     // an immediate-or-cancel entry that filled in part ends CANCELLED with a position open: it took its place
-    o.status = s.filledQty > 0 && ['CANCELLED', 'EXPIRED'].includes(s.orderStatus) ? 'TRADED' : s.orderStatus;
+    // (one that expired with nothing filled is the same as a cancelled one: no trade)
+    const over = ['CANCELLED', 'EXPIRED'].includes(s.orderStatus);
+    o.status = over ? (s.filledQty > 0 ? 'TRADED' : 'CANCELLED') : s.orderStatus;
+    if (s.filledQty > 0) o.filledQty = s.filledQty;
     if (s.avgPrice) o.avgPrice = s.avgPrice;
     if (s.error) o.error = s.error;
+    // a part fill or a miss, in the day's log once, in plain words
+    const x = outcomeOf(o);
+    if (!o.told && (x.kind === 'part' || x.kind === 'missed')) { o.told = true; note(state, `${o.symbol}: ${x.text}`); }
   }
   // a stop / target the exchange rejected, as trading-scaler tells it: in the day's log once
   for (const a of st.alerts ?? []) {

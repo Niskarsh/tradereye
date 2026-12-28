@@ -1,3 +1,4 @@
+import { outcomeOf } from '../algoLive/outcome';
 import { slotTime, loadState, type DayState } from '../algoLive/engine';
 import { addRanks, type LiveModel } from '../algoLive/model';
 import { activeOf } from '../algoLive/active';
@@ -32,7 +33,7 @@ export interface AlgoClose {
   levels?: AlgoLevel[];
   hasFacts: boolean;
 }
-export interface AlgoOrder { slot: number; time: string; side: 'short' | 'long'; qty: number; price: number; avgPrice?: number; stop: number; target: number; status: string; sentAt: number; scoreR: number }
+export interface AlgoOrder { slot: number; time: string; side: 'short' | 'long'; /** shares ordered */ qty: number; /** what became of it: lib/algoLive/outcome.ts */ outcome?: string; price: number; avgPrice?: number; stop: number; target: number; status: string; sentAt: number; scoreR: number }
 export interface AlgoView {
   date: string; symbol: string; securityId?: string; onList: boolean; listSize: number; vetoed: boolean;
   bar: number | null; standAside: boolean;
@@ -94,7 +95,7 @@ export async function algoView(d: WhyDeps & { store: Store }, date: string, symb
     bar: state.model?.threshold ?? null, standAside: !!state.model?.standAside, closes: closesOf(state, symbol),
     orders: state.orders.filter((o) => o.symbol === symbol).map((o) => ({
       slot: o.slot, time: slotTime(o.slot), side: o.target < o.price ? 'short' : 'long', qty: o.qty, price: o.price, avgPrice: o.avgPrice,
-      stop: o.stop, target: o.target, status: o.status, sentAt: o.sentAt, scoreR: o.pred,
+      stop: o.stop, target: o.target, status: o.status, outcome: outcomeOf(o).text, sentAt: o.sentAt, scoreR: o.pred,
     })),
     notes,
   };

@@ -69,6 +69,7 @@ export function AlgoPanel({ view: v, slot, onSlot, onClose, parts, onParts, mobi
           <div key={o.sentAt} className="mx-3 mt-3 rounded-lg border border-line-strong p-2">
             <p className="font-semibold text-white">Algo {o.side} at {o.time} · {o.status}</p>
             <p className="mt-0.5 font-mono text-[11px]">qty {o.qty} · entry {o.avgPrice || o.price} · stop <span className="text-data-red-text">{o.stop}</span> · target <span className="text-data-green">{o.target}</span></p>
+            {o.outcome && <p className="mt-0.5 text-[11px] text-ink-3">{o.outcome}</p>}
           </div>
         ))}
 

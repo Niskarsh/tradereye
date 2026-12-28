@@ -1,4 +1,5 @@
 import { loadState, type OrderRec } from '../algoLive/engine';
+import { filledOf } from '../algoLive/outcome';
 import { LIVE_FROM } from '../algoLive/fills';
 import { protectLevels } from '../algoLive/levels';
 import { judge, type MeVsAlgoRow } from '../algoLive/meVsAlgo';
@@ -299,7 +300,7 @@ export async function gatherReview(deps: ReviewDeps, title: string, groupId: str
     const avgVol = algoState.list.find((x) => x.symbol === order!.symbol)?.avgVol;
     const { why, notes: whyNotes } = await whyPicked({ store: deps.store!, dhan: deps.dhan, listKeys: deps.listKeys, now: deps.now }, algoState, order);
     notes.push(...whyNotes);
-    parts.push(`ALGO_ORDER ${JSON.stringify(compact({ SentAt: istTime(order.sentAt), TenMinClose: order.price, Filled: order.avgPrice, Qty: order.qty, RiskInr: order.risk, Stop: order.stop, Target: order.target, UsualDailyRange: order.adr, Status: order.status }))}`);
+    parts.push(`ALGO_ORDER ${JSON.stringify(compact({ SentAt: istTime(order.sentAt), TenMinClose: order.price, Filled: order.avgPrice, Qty: filledOf(order), AskedQty: filledOf(order) < order.qty ? order.qty : undefined, RiskInr: order.risk, Stop: order.stop, Target: order.target, UsualDailyRange: order.adr, Status: order.status }))}`);
     parts.push(`WHY_PICKED ${JSON.stringify(why)}`);
     parts.push(`ME_VS_ALGO ${JSON.stringify(compact({ Managed: algo.managed, StopMoved: stopMoved, UntouchedOutcome: row?.planOutcome, UntouchedTime: row?.planTime, UntouchedInr: row?.planInr, YourExit: row?.myExit, YourTime: row?.myTime, YourHow: row?.myHow, YourInr: row?.myInr, YouVsUntouchedInr: row?.diffInr, PeakPctToTargetWhileIn: row?.peakPct, PeakTime: row?.peakTime, TargetOnlyJustTraded: row?.fillDoubt || undefined, IfTargetHadNotFilled: row?.ifNoFill ?? undefined }))}`);
     parts.push(`PROTECT_LEVELS ${JSON.stringify(protectLevels(order, avgVol))}`);
