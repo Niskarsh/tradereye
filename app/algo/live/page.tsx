@@ -64,7 +64,7 @@ const VERSION_DESC: Record<Version, string> = {
 };
 
 export default function AlgoLivePage() {
-  const { token } = useAuth();
+  const { token, serverNote } = useAuth();
   const tokenRef = useRef(token); tokenRef.current = token;
   const api = useCallback(async (path: string, body?: unknown) => {
     const r = await fetch(path, { method: body === undefined ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json', 'x-dhan-token': tokenRef.current ?? '' }, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store' });
@@ -392,7 +392,7 @@ export default function AlgoLivePage() {
           <p className="text-[9px] font-bold uppercase tracking-[0.2em] text-ink-3">F · short · 09:35–10:55 · first {model?.rules.cap ?? (wide ? 3 : 2)} a day · {tp2 ? 'the day\'s best 50 · stop ½ the usual daily range, target 1× (2R)' : 'stop and target ½ the usual daily range'} · {wide ? `${lakh(position)} positions · ₹100 cr+ a day · market gate` : `₹${risk} risk`} · out by 15:09</p>
         </header>
         {err && <p className="rounded-lg border border-data-red/50 bg-data-red/10 px-3 py-2 text-xs text-data-red-text">{err}</p>}
-        {!token && <p className="text-xs text-brand-accent">Log in on the Dhan login tab first: this page needs your Dhan token.</p>}
+        {!token && <p className="text-xs text-brand-accent">{serverNote || 'No Dhan login yet.'} If it stays like this, use the backup login on the Dhan login tab.</p>}
         <AutomationSwitches api={api} />
         {!snap && !err && <p className="flex items-center gap-2 text-xs text-ink-3"><Loader2 className="h-4 w-4 animate-spin" />Loading…</p>}
         {snap && (
@@ -490,7 +490,7 @@ export default function AlgoLivePage() {
                   {eng.live && <> · {eng.stocks} stocks · {eng.packets.toLocaleString('en-IN')} feed packets</>}
                   {eng.lastClose && <> · {hhmm(eng.lastClose.slot)} decided {(eng.lastClose.decidedMs / 1000).toFixed(2)} s after the close{eng.lastClose.restFetched ? ` (${eng.lastClose.restFetched} stocks needed Dhan's candles)` : ''}</>}
                   {eng.parity && <> · {eng.parity}</>}
-                  {refused && <span className="text-data-red-text"> · Dhan no longer takes this page&apos;s own login: {eng.live ? 'the engine is using another one, but the buttons here need you to log in on the Dhan login tab' : 'log in on the Dhan login tab'}</span>}
+                  {refused && <span className="text-data-red-text"> · Dhan no longer takes the login this page has: it picks up the server&apos;s new one within a minute</span>}
                   {!eng.live && <> · until it is live, this page runs each close itself (about a minute late)</>}
                 </p>
               )}

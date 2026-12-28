@@ -175,7 +175,7 @@ export default function OrderBookPage() {
       const r0 = rec.current!;
       if (r0.info.status === 'recording') {
         const now = new Set((j.list as WatchItem[]).map((w) => w.securityId));
-        for (const w of r0.list) if (!now.has(w.securityId)) await r0.remove(w.securityId);
+        await r0.remove(r0.list.filter((w) => !now.has(w.securityId)).map((w) => w.securityId));
         await r0.add(j.list);
       } else r0.list = j.list;
     } finally { setListBusy(false); }
@@ -216,6 +216,8 @@ export default function OrderBookPage() {
     const r0 = rec.current!;
     if (r0.info.status !== 'recording' && token && clientId) await r0.start(r0.list, token, clientId);
   };
+  // a new Dhan login on the server: the live screen goes on with it
+  useEffect(() => { if (token && clientId) rec.current!.setToken(token, clientId); }, [token, clientId]);
   const start = () => { if (token && clientId) void rec.current!.start(list, token, clientId); };
 
   // (23 Dec 2026) The server records the order book by itself (scripts/worker.ts). While it does, this page only shows it:

@@ -13,7 +13,8 @@ import type { LiveModel } from './model';
 import { scaler, type ScalerStatus } from './scaler';
 import { liveStore } from './store';
 import type { DailyContext, ListRank } from './dailyList';
-import { TokenKeeper, type Verdict } from './tokenKeeper';
+import { TokenKeeper } from './tokenKeeper';
+import { askDhan } from '../auth/dayToken';
 
 /**
  * Algo Live's live-feed engine (8 Dec 2026): decides each 10-minute close within about a second, on this server, instead
@@ -98,11 +99,6 @@ export function engineHello(token: string): EngineInfo & { refused?: boolean } {
   return { ...engineInfo(), ...(good ? {} : { refused: true }) };
 }
 
-/** is this token still taken by Dhan (its profile: no order, no data, no rate limit shared with a close) */
-async function askDhan(token: string): Promise<Verdict> {
-  try { await new DhanClient({ token, fetchImpl: (u, i) => fetch(u, { ...i, signal: AbortSignal.timeout(5000) }) }).profile(); return 'ok'; }
-  catch (e) { return e instanceof DhanError && e.isAuth ? 'bad' : 'unknown'; }
-}
 /** the token the engine uses stays until Dhan refuses it, whoever else offers another (lib/algoLive/tokenKeeper.ts) */
 function keeper(): TokenKeeper {
   return (E.keeper ??= new TokenKeeper(askDhan, (t) => {

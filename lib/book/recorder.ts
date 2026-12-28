@@ -68,6 +68,8 @@ export class Recorder {
   private timers: ReturnType<typeof setInterval>[] = [];
   private running = false;
   private token = ''; private clientId = '';
+  /** which set of connections is the current one: anything of an older set never comes back */
+  private gen = 0;
 
   /** false: view only (the server records): nothing is written to S3 */
   saves: boolean;
@@ -230,14 +232,32 @@ export class Recorder {
     this.subscribe(fresh);
   }
 
-  async remove(securityId: string) {
-    const buf = this.bufs.get(securityId);
-    if (buf && this.running) await this.save(buf, true);
-    this.list = this.list.filter((w) => w.securityId !== securityId);
-    this.bufs.delete(securityId);
+  /** stops recording these stocks: one reconnect for all of them, however many */
+  async remove(ids: string | string[]) {
+    const gone = new Set(([] as string[]).concat(ids));
+    if (!this.list.some((w) => gone.has(w.securityId))) return;
+    if (this.running) await Promise.all([...gone].map((id) => { const buf = this.bufs.get(id); return buf ? limited(() => this.save(buf, true)) : undefined; }));
+    this.list = this.list.filter((w) => !gone.has(w.securityId));
+    for (const id of gone) this.bufs.delete(id);
     this.set({});
     // the feeds have no per-stock unsubscribe we rely on; reconnecting with the new list is simplest
-    if (this.running) { for (const ws of this.sockets) ws.close(); this.sockets = []; this.connect(); }
+    this.reopen();
+  }
+
+  /** the app's Dhan token changed (a new login): the feeds go on with the new one */
+  setToken(token: string, clientId: string) {
+    if (!token || token === this.token) return;
+    this.token = token; this.clientId = clientId;
+    this.reopen();
+  }
+
+  /**
+   * (28 Dec 2026) Closes the connections and opens one new pair. The old ones' own "closed: reconnect" must not run: it
+   * used to, so every stock removed left 2 more connections open for good (the 09:25 list change: dozens). Dhan allows 5
+   * per account and drops the oldest, which was Algo Live's price feed.
+   */
+  private reopen() {
+    if (this.running && this.sockets.length) this.connect();
   }
 
   /* ---- S3 restore: today's chunks, so a refresh or another device picks up the morning ---- */
@@ -257,15 +277,18 @@ export class Recorder {
 
   /* ---- Dhan feeds ---- */
   private connect() {
+    const gen = ++this.gen, old = this.sockets;
+    this.sockets = [];
+    for (const ws of old) { try { ws.close(); } catch { /* closing */ } }
     const qs = `token=${encodeURIComponent(this.token)}&clientId=${encodeURIComponent(this.clientId)}&authType=2`;
     const open = (url: string, code: 17 | 23, onMsg: (b: ArrayBuffer) => void, attempt = 0) => {
-      if (!this.running) return;
+      if (!this.running || gen !== this.gen) return;
       const kind = code === 23 ? 'depth' : 'feed';
       const ws = new WebSocket(url);
       ws.binaryType = 'arraybuffer';
       ws.onopen = () => { attempt = 0; this.lastMsg[kind] = Date.now(); this.probe.event(kind, 'open'); this.sendSubs(ws, code, this.list); };
       ws.onmessage = (e) => {
-        if (!(e.data instanceof ArrayBuffer)) return;
+        if (!(e.data instanceof ArrayBuffer) || gen !== this.gen) return;
         this.lastMsg[kind] = Date.now();
         if (kind === 'depth') this.probe.depthMessage(e.data, new Set(this.list.map((w) => w.securityId)));
         else this.probe.feedMessage(e.data);
@@ -276,7 +299,7 @@ export class Recorder {
       ws.onclose = (ev) => {
         this.probe.event(kind, `close ${ev.code}${ev.reason ? ` ${ev.reason}` : ''}`);
         this.sockets = this.sockets.filter((s) => s !== ws);
-        if (this.running) setTimeout(() => open(url, code, onMsg, attempt + 1), Math.min(30_000, 1000 * 2 ** attempt));
+        if (this.running && gen === this.gen) setTimeout(() => open(url, code, onMsg, attempt + 1), Math.min(30_000, 1000 * 2 ** attempt));
       };
       ws.onerror = () => this.set({ error: 'Dhan feed connection dropped (reconnecting).' });
       this.sockets.push(ws);

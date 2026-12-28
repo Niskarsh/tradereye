@@ -33,8 +33,17 @@ records). Algo Live's 09:25 send to an Order Book tab is skipped. Opening the pa
 **The NO STOP warning** has "I added it myself": that warning is gone for the rest of the day (here and on Trade Assistant,
 so no more phone alerts for it).
 
+**One Dhan login (28 Dec 2026):** signed in with Google, every page uses the server's own Dhan token
+(`/api/auth/dhan-token`, `lib/auth/dayToken.ts`, `context/AuthContext.tsx`), asked for again every minute and kept in the
+page's memory only. If Trade Assistant has none (a weekend, say) a signed-in page makes it log in, at most once in 5
+minutes and only with Dhan auto-login on. The Dhan login page is only the backup for when the server has no token. The
+server's token cannot be renewed from a page: that would kill the one Algo Live trades with. The Order Book's live screen
+and Charts still open their own price feeds, with this token.
+
 Dhan sockets: the job's recorder uses 1 market feed + 1 depth-20, the engine 1 market feed, a viewing Order Book tab 1 + 1,
 Charts 1: within Dhan's 5 per kind.
+Until 28 Dec 2026 the recorder left 2 more connections open for every stock taken off its list (the 09:25 change to the
+best 50: dozens), and Dhan drops the oldest above 5: Algo Live's feed (tests/recorderSockets.test.ts).
 
 ## Two Dhan tokens at once (28 Dec 2026)
 

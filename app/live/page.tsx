@@ -15,7 +15,7 @@ const WS_LABEL: Record<string, string> = {
 };
 
 export default function LivePage() {
-  const { token, setToken } = useAuth();
+  const { token, setToken, fromServer } = useAuth();
   const s = useLiveSession(token);
   const [renewing, setRenewing] = useState(false);
   const [renewMsg, setRenewMsg] = useState('');
@@ -136,7 +136,7 @@ export default function LivePage() {
         </header>
 
         <TokenBar>
-          {token && <Button size="sm" variant="outline" className="h-8" onClick={renew} disabled={renewing} title="Swap this token for a fresh 24h one">
+          {token && !fromServer && <Button size="sm" variant="outline" className="h-8" onClick={renew} disabled={renewing} title="Swap this token for a fresh 24h one">
             {renewing ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4 mr-1" />}Renew
           </Button>}
         </TokenBar>

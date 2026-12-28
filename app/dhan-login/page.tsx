@@ -8,9 +8,10 @@ const left = (ms: number) => { const m = Math.max(0, Math.round(ms / 60000)); re
 /**
  * Dhan login: type the 6-digit TOTP, the server swaps it for a 24h access token (client id and MPIN stay in Vercel),
  * and the token is kept in this browser for every page of the app. Paste a token by hand only as a fallback.
+ * (28 Dec 2026) Only the backup now: signed in with Google, every page uses the server's own token (context/AuthContext.tsx).
  */
 export default function DhanLogin() {
-  const { token, setToken, clearToken, expiresAtMs, clientId, isLoading } = useAuth();
+  const { token, setToken, clearToken, expiresAtMs, clientId, isLoading, fromServer, serverNote } = useAuth();
   const [otp, setOtp] = useState('');
   const [busy, setBusy] = useState<'' | 'totp' | 'renew'>('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -50,24 +51,27 @@ export default function DhanLogin() {
       <div className="page-shell pt-6"><div className="max-w-xl space-y-6">
         <header className="border-b border-zinc-900 pb-4">
           <h1 className="text-2xl font-black tracking-tighter">Dhan login</h1>
-          <p className="text-[9px] font-bold text-brand-text uppercase tracking-[0.2em]">One token for the whole app · kept in this browser</p>
+          <p className="text-[9px] font-bold text-brand-text uppercase tracking-[0.2em]">One token for the whole app · the server logs in by itself</p>
         </header>
 
         {!isLoading && token && (
           <div className="rounded-2xl border border-data-green/40 bg-data-green/5 p-4 space-y-3">
             <p className="flex items-center gap-2 text-sm font-black text-data-green"><CheckCircle2 className="w-4 h-4" />Connected{clientId ? ` · ${clientId}` : ''}</p>
             {ms !== undefined && <p className="text-xs text-zinc-400">Expires in {left(ms)} ({new Date(expiresAtMs!).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })} IST).</p>}
-            <div className="flex gap-2">
+            {fromServer && <p className="text-xs text-zinc-300">Nothing to do here: the server logged in to Dhan, and every page uses that same login.</p>}
+            {!fromServer && <div className="flex gap-2">
               <button onClick={renew} disabled={busy !== ''} className="flex h-9 items-center gap-1.5 rounded-lg bg-zinc-100 px-3 text-[11px] font-black text-black disabled:opacity-40">
                 {busy === 'renew' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCcw className="w-3.5 h-3.5" />}Renew 24h
               </button>
               <button onClick={() => { clearToken(); setMsg(null); }} className="flex h-9 items-center gap-1.5 rounded-lg border border-zinc-700 px-3 text-[11px] font-black text-zinc-300">
                 <LogOut className="w-3.5 h-3.5" />Log out
               </button>
-            </div>
+            </div>}
           </div>
         )}
 
+        {!isLoading && !fromServer && <>
+        {serverNote && <p className="rounded-xl bg-brand-card px-4 py-3 text-xs text-zinc-300">{serverNote} Log in here only if it stays like this.</p>}
         <div className="rounded-2xl bg-brand-card p-5 space-y-3">
           <label className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-zinc-500"><KeyRound className="w-3.5 h-3.5" />{token ? 'New token from TOTP' : 'Enter your Dhan TOTP'}</label>
           <input value={otp} inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="000000" autoFocus={!token}
@@ -76,16 +80,18 @@ export default function DhanLogin() {
           <p className="text-[11px] text-zinc-500">{busy === 'totp' ? 'Asking Dhan…' : 'It logs in as soon as the 6th digit is typed.'}</p>
         </div>
 
+        </>}
+
         {msg && <p className={`rounded-xl px-4 py-3 text-xs font-bold ${msg.ok ? 'bg-data-green/10 text-data-green' : 'bg-data-red/10 text-data-red'}`}>{msg.text}</p>}
 
-        <details className="text-xs text-zinc-500">
+        {!fromServer && <details className="text-xs text-zinc-500">
           <summary className="cursor-pointer">Paste a token instead</summary>
           <form className="mt-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (paste.trim()) { setToken(paste); setPaste(''); setMsg({ ok: true, text: 'Token saved for the whole app.' }); } }}>
             <input type="password" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="Dhan access token"
               className="flex-1 rounded-lg border border-zinc-800 bg-brand-card px-3 py-2 font-mono text-xs text-zinc-200 outline-none" />
             <button type="submit" className="rounded-lg bg-zinc-100 px-3 text-[11px] font-black text-black">Save</button>
           </form>
-        </details>
+        </details>}
       </div></div>
     </div>
   );
