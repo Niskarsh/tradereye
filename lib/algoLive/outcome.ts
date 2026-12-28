@@ -40,3 +40,15 @@ export function outcomeOf(o: Rec): Outcome {
   }
   return { kind: 'full', asked, filled, label: 'Filled', text: `Filled in full: ${asked} shares.` };
 }
+
+/**
+ * An order is sent only if its close was at most this many seconds ago: the backtest enters at the close, and on 28 Dec 2026
+ * orders sent 114 s late were a different trade (it was 4 minutes before). A normal close takes about a second; 30 s leaves
+ * room to fetch about 100 stocks after a short feed drop. A judgement, not a tested number: the log keeps how late each went.
+ */
+export const MAX_LATE_S = 30;
+/** "114 s late (limit 30 s)" when a close is too old to trade, else null */
+export function tooLate(closeMs: number, now: number): string | null {
+  const late = (now - closeMs) / 1000;
+  return late > MAX_LATE_S ? `${Math.round(late)} s late (limit ${MAX_LATE_S} s)` : null;
+}

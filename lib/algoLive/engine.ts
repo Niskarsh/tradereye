@@ -45,8 +45,6 @@ export const slotTime = (k: number) => { const m = 555 + k; return `${String(Mat
 
 /** the shortlist close (09:25) and the trading closes (09:35 ... 10:55) */
 export const SHORTLIST_SLOT = 10;
-/** an order is sent only if its close was at most this many minutes ago (the backtest enters at the close) */
-export const MAX_LATE_MIN = 4;
 /** the order-book recorder watches at most this many stocks */
 export const RECORD_MAX = 50;
 

@@ -6,7 +6,7 @@ import { Card, rr } from '@/components/setups/parts';
 import DangerOverlay from '@/components/algo/DangerOverlay';
 import AutomationSwitches from '@/components/algo/AutomationSwitches';
 import { modelMonths } from '@/lib/algoLive/modelMonth';
-import { outcomeOf } from '@/lib/algoLive/outcome';
+import { MAX_LATE_S, outcomeOf } from '@/lib/algoLive/outcome';
 import { findTab, LIVE_CHANNEL, LIVE_URL, recordUrl, RECORD_CHANNEL, type LiveMsg, type RecordMsg } from '@/lib/book/recordCmd';
 
 /**
@@ -181,7 +181,7 @@ export default function AlgoLivePage() {
     for (const k of SLOTS) {
       if (engineOn) break;
       const at = (555 + k) * 60 + AFTER;
-      // a failed close is tried again every 20 s until it is too late
+      // a failed close is tried again every 20 s for 4 minutes: after MAX_LATE_S it only shows what it would have picked
       if (today.sec >= at && today.sec < at + LATEST && !st.ticks[String(k)] && !running.current.has(k) && Date.now() - (lastTry.current.get(k) ?? 0) > 20_000) { runTick(k); break; }
     }
   }, [today.sec, st, model, token, stale, runTick, snap?.settings?.version, snap?.engine?.live, engine?.live]);
@@ -562,7 +562,7 @@ export default function AlgoLivePage() {
               )}
             </Card>
 
-            <Card title="3 · The closes" sub={`Each runs ${AFTER} seconds after its 10-minute candle closes while this page is open (an order goes only within 4 minutes of its close). 09:25 is the shortlist to veto from.`}>
+            <Card title="3 · The closes" sub={`Each runs ${AFTER} seconds after its 10-minute candle closes while this page is open (an order goes only within ${MAX_LATE_S} seconds of its close; later, its picks are shown and skipped). 09:25 is the shortlist to veto from.`}>
               <div className="flex flex-wrap gap-1.5">
                 {SLOTS.map((k) => {
                   const t = st?.ticks[String(k)];
