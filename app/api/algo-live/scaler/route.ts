@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import { errorResponse, guard } from '@/lib/live/guard';
-import { istNow, loadState, note, reconcile, saveState } from '@/lib/algoLive/engine';
+import { fillsFromJournal, istNow, loadState, note, reconcile, saveState } from '@/lib/algoLive/engine';
+import { journalOf, journalTrades } from '@/lib/algoLive/fills';
+import { monthSheetTitle } from '@/lib/live/time';
+import { getSheetsClient } from '@/lib/sheetsApi';
 import { killIsOn, scaler, ScalerError } from '@/lib/algoLive/scaler';
 import { liveStore } from '@/lib/algoLive/store';
 
@@ -36,10 +39,22 @@ export async function POST(req: Request) {
       let done: { done: string[]; errors: string[] } | undefined;
       if (action === 'squareoff') { done = await scaler.squareOff(g.token); note(s, `square-off: ${done.done.join(', ') || 'nothing open'}${done.errors.length ? ` · errors: ${done.errors.join('; ')}` : ''}`); }
       // the executions too: how many shares each entry really filled (a failed read leaves what is known)
-      const [st, trades] = await Promise.all([scaler.status(g.token), g.dhan.trades().catch(() => undefined)]);
+      let tradesError = '';
+      const [st, trades] = await Promise.all([scaler.status(g.token), g.dhan.trades().catch((e) => { tradesError = (e as Error).message; return undefined; })]);
       reconcile(s, st, trades);
+      // entries the trade list had nothing on: the journal's own fills
+      let journalNote = '';
+      if (s.orders.some((o) => o.status === 'TRADED' && !o.fromTrades)) {
+        try {
+          const { headers, rows } = await getSheetsClient().readAll(monthSheetTitle(s.date));
+          const journal = journalTrades(headers, rows);
+          const fixed = fillsFromJournal(s, (o) => journalOf(s.date, o, journal)?.peakQty);
+          journalNote = fixed.length ? `, corrected from the journal: ${fixed.join(', ')}` : ', checked against the journal';
+        } catch (e) { journalNote = `, journal not read (${(e as Error).message})`; }
+      }
+      const fills = `fills: ${trades ? `${trades.length} in Dhan's trade list, ${s.orders.filter((o) => o.fromTrades).length} of ${s.orders.filter((o) => o.status === 'TRADED').length} orders confirmed` : `Dhan's trade list not read (${tradesError})`}${journalNote}`;
       await saveState(liveStore, s);
-      return NextResponse.json({ status: st, orders: s.orders, squareOff: done });
+      return NextResponse.json({ status: st, orders: s.orders, squareOff: done, fills });
     }
     return NextResponse.json({ error: 'BAD_REQUEST' }, { status: 400 });
   } catch (e) {

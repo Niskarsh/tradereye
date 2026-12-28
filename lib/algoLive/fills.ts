@@ -52,6 +52,15 @@ export interface JournalTrade { date: string; symbol: string; entryTime: string;
 /** one line per trade group of a monthly tab (group values repeat on every fill row: the first row is enough) */
 export function journalTrades(headers: string[], rows: { cells: string[] }[]): JournalTrade[] {
   const seen = new Set<string>(), out: JournalTrade[] = [];
+  // the shares of each trade's entry side, summed over its fill rows (used where PeakQty is blank)
+  const sold = new Map<string, { BUY: number; SELL: number }>();
+  for (const r of rows) {
+    const o = rowToObject(headers, r.cells), id = (o.TradeGroupId ?? '').trim(), side = String(o.OrderType ?? '').trim().toUpperCase();
+    if (!id || (side !== 'BUY' && side !== 'SELL')) continue;
+    const q = sold.get(id) ?? { BUY: 0, SELL: 0 };
+    q[side] += num(o.Qty) ?? 0;
+    sold.set(id, q);
+  }
   for (const r of rows) {
     const o = rowToObject(headers, r.cells);
     const id = (o.TradeGroupId ?? '').trim();
@@ -62,7 +71,7 @@ export function journalTrades(headers: string[], rows: { cells: string[] }[]): J
       date: normDate(o['Date (IST)']), symbol: o.Symbol.trim().toUpperCase(), entryTime: normTime(o.EntryTime) || normTime(o['Time (IST)']),
       avgEntry: num(o.AvgEntry), avgExit: num(o.AvgExit), exitType: (o.ExitType ?? '').trim().toUpperCase() || 'UNKNOWN',
       lastStop: num(o.LastStop), short: /SHORT|SELL/.test(dir),
-      exitTime: normTime(o.ExitTime) || undefined, netPnl: signed(o.NetPnL), peakQty: num(o.PeakQty),
+      exitTime: normTime(o.ExitTime) || undefined, netPnl: signed(o.NetPnL), peakQty: num(o.PeakQty) ?? (sold.get(id)?.[/SHORT|SELL/.test(dir) ? 'SELL' : 'BUY'] || undefined),
     });
   }
   return out;

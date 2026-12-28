@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { counts, reconcile, type DayState, type OrderRec } from '../lib/algoLive/engine';
+import { counts, fillsFromJournal, reconcile, type DayState, type OrderRec } from '../lib/algoLive/engine';
 import type { ScalerStatus } from '../lib/algoLive/scaler';
 import { filledOf, outcomeOf } from '../lib/algoLive/outcome';
 import { gapOf, gapTotals, judge } from '../lib/algoLive/meVsAlgo';
-import { liveOrders } from '../lib/algoLive/fills';
+import { journalOf, journalTrades, liveOrders } from '../lib/algoLive/fills';
 import type { Candles } from '../lib/dhan';
 import type { Store } from '../lib/setups/store';
 import type { SheetsClient } from '../lib/sheetsApi';
@@ -96,4 +96,26 @@ test('a part fill the order list calls cancelled with nothing filled is still a 
   const s = day([rec()]);
   reconcile(s, says('CANCELLED', 0), [{ orderId: '9', tradedQuantity: 10, tradedPrice: 299.3 }]);
   assert.deepEqual([outcomeOf(s.orders[0]).kind, counts(s.orders[0])], ['part', true]);
+});
+
+test('the trade list comes back empty in the evening: the journal corrects 8 to 2, once, and nothing else', () => {
+  const at = { limit: 853, price: 857.9, adr: 49, stop: 882.5, target: 808.75 };
+  const s = day([rec({ ...at, symbol: 'IDEAFORGE', qty: 8, status: 'TRADED', filledQty: 8, orderId: '9' }), rec({ symbol: 'KROSS', correlationId: 'k', qty: 29, status: 'TRADED', filledQty: 29 })]);
+  reconcile(s, { orders: [], positions: [], maxPerDay: 4 } as unknown as ScalerStatus, []);
+  const H = ['TradeGroupId', 'Date (IST)', 'Time (IST)', 'Symbol', 'Direction', 'OrderType', 'Qty', 'Price'];
+  const j = journalTrades(H, [['a', D, '09:46:54', 'IDEAFORGE', 'SHORT', 'SELL', '2', '853'], ['a', D, '13:21:39', 'IDEAFORGE', 'SHORT', 'BUY', '2', '831.5'], ['b', D, '09:46:54', 'KROSS', 'SHORT', 'SELL', '29', '255.92']].map((cells) => ({ cells })));
+  const held = (o: OrderRec) => journalOf(D, o, j)?.peakQty;
+  assert.deepEqual(fillsFromJournal(s, held), ['IDEAFORGE']);
+  assert.deepEqual(s.orders.map((o) => [outcomeOf(o).filled, o.qty]), [[2, 8], [29, 29]]);
+  assert.match(s.log[0].msg, /2 of 8 shares/);
+  assert.deepEqual([fillsFromJournal(s, held), s.log.length], [[], 1]);
+});
+
+test('executions without a matching order id are found by stock, side and time', () => {
+  const s = day([rec({ orderId: 'x' })]);
+  const row = (o: object) => ({ securityId: 1, transactionType: 'SELL', tradedQuantity: 10, tradedPrice: 299.3, exchangeTime: `${D} 09:45:02`, orderId: 'other', ...o });
+  reconcile(s, says('TRADED', 50, 299.3), [row({ exchangeTime: `${D} 11:00:00` }), row({ transactionType: 'BUY' }), row({ securityId: 2 })]);
+  assert.equal(s.orders[0].fromTrades, undefined);
+  reconcile(s, { ...says('TRADED', 50, 299.3), orders: [] }, [row({})]);
+  assert.deepEqual([s.orders[0].filledQty, s.orders[0].fromTrades], [10, true]);
 });
