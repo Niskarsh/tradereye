@@ -38,6 +38,8 @@ export const ITER_NAMES: Record<number, string> = {
   27: 'Intraday · TP2 at bigger risk sizes',
   28: 'Intraday · TP2 at 3 and 4 trades a day',
   29: 'Intraday · TP2: which stocks get the free slots',
+  30: 'Multi-day · the adding pass without a loan (its own branch, not merged)',
+  31: 'Intraday · TP2: position size by confidence',
 };
 
 /** runs whose test differs from the rest of their iteration */
