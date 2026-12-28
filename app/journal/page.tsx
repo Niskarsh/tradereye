@@ -170,6 +170,25 @@ export default function Journal() {
         }
     };
 
+    // tags the whole day's untagged trades from their charts (the 16:00 job does this by itself; this is for past days)
+    const [tagging, setTagging] = useState(false);
+    const [tagNote, setTagNote] = useState<{ date: string; ok: boolean; text: string } | null>(null);
+    const tagDaySetups = async (date: string) => {
+        setTagging(true); setTagNote(null);
+        try {
+            const res = await fetch('/api/journal/tag-setups', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-dhan-token': token }, body: JSON.stringify({ date }) });
+            const j = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(j.message || `HTTP ${res.status}`);
+            const tags = new Map((j.tagged as { groupId: string; tag: string }[]).map((x) => [x.groupId, x.tag]));
+            const updated = { ...analyticsData };
+            Object.keys(updated).forEach(m => { updated[m] = updated[m].map(t => tags.has(t.TradeGroupId) ? { ...t, Setup: tags.get(t.TradeGroupId) } : t); });
+            setAnalyticsData(updated);
+            persistData(updated);
+            setTagNote({ date, ok: true, text: j.summary });
+        } catch (e) { setTagNote({ date, ok: false, text: (e as Error).message }); }
+        finally { setTagging(false); }
+    };
+
     const handleCommentChange = (groupId: string, comment: string) => {
         setPendingComments(prev => ({ ...prev, [groupId]: comment }));
     };
@@ -418,8 +437,18 @@ export default function Journal() {
                 <main className="flex-1 min-w-0 space-y-6">
                     <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 px-2">
                         <h2 className="text-4xl font-black tracking-tighter text-white">{selectedDateState}</h2>
-                        <Badge variant="outline" className="w-fit border-zinc-800 text-zinc-500 font-mono py-1.5 px-4 rounded-full uppercase text-[10px] tracking-widest">{selectedDayGroups.length} Trades</Badge>
+                        <div className="flex flex-wrap items-center gap-2">
+                            {selectedDayGroups.length > 0 && (
+                                <button type="button" disabled={tagging} onClick={() => tagDaySetups(selectedDateState)}
+                                    title="Tags this day's untagged trades momentum or reversal from their charts and entries. Tags you set are not changed. No Claude call."
+                                    className="rounded-full border border-zinc-700 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-zinc-300 hover:border-cyan-500 disabled:opacity-50">
+                                    {tagging ? 'Reading the charts…' : 'Tag momentum / reversal'}
+                                </button>
+                            )}
+                            <Badge variant="outline" className="w-fit border-zinc-800 text-zinc-500 font-mono py-1.5 px-4 rounded-full uppercase text-[10px] tracking-widest">{selectedDayGroups.length} Trades</Badge>
+                        </div>
                     </div>
+                    {tagNote?.date === selectedDateState && <p className={`px-2 text-xs break-words ${tagNote.ok ? 'text-zinc-400' : 'text-rose-400'}`}>{tagNote.text}</p>}
 
                     <div className="space-y-8">
                         <LivePnl

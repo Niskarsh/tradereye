@@ -8,13 +8,14 @@ import type { Switches, WorkerBeat } from '@/lib/automation/switches';
  * The job itself: scripts/worker.ts on the tradereye machine; switches: lib/automation/switches.ts.
  */
 type Api = (path: string, body?: unknown) => Promise<Record<string, unknown>>;
-interface Answer { switches: Switches; tradingOff: string | null; worker: WorkerBeat | null; workerAlive: boolean; posts?: { date: string; note: string; at: number } | null; note?: string }
+interface Answer { switches: Switches; tradingOff: string | null; worker: WorkerBeat | null; workerAlive: boolean; posts?: { date: string; note: string; at: number } | null; tags?: { date: string; note: string; at: number } | null; note?: string }
 
 const ROWS: { key: keyof Switches; label: string; when: string }[] = [
   { key: 'autoLogin', label: 'Dhan auto-login', when: '08:45 · Trade Assistant logs in to Dhan with your TOTP secret' },
   { key: 'orderBook', label: 'Order Book recording', when: '09:15–15:30 · the server records the saved list' },
   { key: 'bestFifty', label: 'Order Book: TP2\'s best 50', when: '09:25 · the list becomes the day\'s best 50 (+ any stock you trade)' },
   { key: 'liveRecording', label: 'Live recording (journal)', when: '09:13–15:30 · your trades go into the sheet' },
+  { key: 'setupTags', label: 'Momentum / reversal tags', when: '16:00 Mon–Fri · the day\'s trades are tagged in the journal from their charts; your own tags are never changed' },
   { key: 'instaPost', label: 'Instagram post', when: '16:00 Mon–Fri, only on a day you traded · caption by Claude · 16:30 retries what is missing' },
   { key: 'instaStories', label: 'Instagram stories', when: '16:00 · every slide as its own story, one by one' },
 ];
@@ -81,6 +82,7 @@ export default function AutomationSwitches({ api }: { api: Api }) {
         ))}
       </ul>
       {msg && <p className="text-xs text-data-caution">{msg}</p>}
+      {a.tags && <p className="text-[11px] text-ink-3">Setup tags, {a.tags.date} {clock(a.tags.at)}: {a.tags.note}</p>}
       {a.posts && <p className="text-[11px] text-ink-3">Instagram, {a.posts.date} {clock(a.posts.at)}: {a.posts.note}</p>}
       {w && a.workerAlive && (
         <div className="space-y-1 rounded-xl border border-line px-3 py-2 text-[11px] text-ink-3">

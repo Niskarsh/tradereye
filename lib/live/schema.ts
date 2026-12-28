@@ -43,7 +43,7 @@ export const MONTHLY_ENRICH_COLS = [
   'MfePct', 'MaePct', 'MfeR', 'MaeR', 'RBasis',
   'EnrichStatus',      // OK / PARTIAL / FAILED: reason
   'EnrichedAt',
-  'Setup',             // left blank for you to fill in (momentum / reversal) whenever you like
+  'Setup',             // momentum / reversal: yours, or filled when blank at 16:00 / by the journal's button (lib/live/setupTag.ts)
 ] as const;
 
 /**
