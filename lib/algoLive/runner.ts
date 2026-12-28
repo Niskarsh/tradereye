@@ -13,12 +13,14 @@ import type { LiveModel } from './model';
 import { scaler, type ScalerStatus } from './scaler';
 import { liveStore } from './store';
 import type { DailyContext, ListRank } from './dailyList';
+import { TokenKeeper, type Verdict } from './tokenKeeper';
 
 /**
  * Algo Live's live-feed engine (8 Dec 2026): decides each 10-minute close within about a second, on this server, instead
  * of the page fetching every stock's minutes from Dhan after the close (68 s on 8 Dec: SWANCORP filled ₹1.78 below the
  * close it was priced at).
  *
+ *  - The token that works is kept, whoever else offers another (28 Dec 2026, lib/algoLive/tokenKeeper.ts).
  *  - The page hands it the Dhan token (POST /api/algo-live/engine, every 30 s while open; kept in memory only, never
  *    written or logged). Once it has one it runs by itself for the day, page open or not.
  *  - From 09:05: the day list's stocks and Nifty on ONE Dhan market-feed socket (Dhan allows 5 a day per account: the
@@ -69,7 +71,7 @@ interface Day {
 interface Prefetch { settings?: Settings; model?: LiveModel; status?: ScalerStatus; error?: string; ready?: Promise<void> }
 
 interface Engine {
-  token: string | null; tokenAt: number; day: Day | null; info: EngineInfo; loop: ReturnType<typeof setInterval> | null;
+  token: string | null; tokenAt: number; keeper?: TokenKeeper; day: Day | null; info: EngineInfo; loop: ReturnType<typeof setInterval> | null;
   loading: boolean; lastLoadAt: number; ws: WS | null; wsUp: boolean; wsDownAt: number; retry: number; reconnect: ReturnType<typeof setTimeout> | null;
   restBusy: boolean; restNextAt: number; packets: number;
 }
@@ -89,11 +91,27 @@ const dhan = () => new DhanClient({ token: E.token! });
 const set = (state: EngineInfo['state'], message: string) => { E.info.state = state; E.info.message = message; };
 
 /** the page's hello: the token (kept in memory), and the engine started if it is not running */
-export function engineHello(token: string): EngineInfo {
-  if (token && token !== E.token) { E.token = token; if (E.ws) dropFeed('new token'); }
-  E.tokenAt = Date.now();
+export function engineHello(token: string): EngineInfo & { refused?: boolean } {
+  const good = keeper().offer(token);
+  if (E.token) E.tokenAt = Date.now();
   if (!E.loop) E.loop = setInterval(() => { void step().catch((e) => set('error', (e as Error).message)); }, 200);
-  return engineInfo();
+  return { ...engineInfo(), ...(good ? {} : { refused: true }) };
+}
+
+/** is this token still taken by Dhan (its profile: no order, no data, no rate limit shared with a close) */
+async function askDhan(token: string): Promise<Verdict> {
+  try { await new DhanClient({ token, fetchImpl: (u, i) => fetch(u, { ...i, signal: AbortSignal.timeout(5000) }) }).profile(); return 'ok'; }
+  catch (e) { return e instanceof DhanError && e.isAuth ? 'bad' : 'unknown'; }
+}
+/** the token the engine uses stays until Dhan refuses it, whoever else offers another (lib/algoLive/tokenKeeper.ts) */
+function keeper(): TokenKeeper {
+  return (E.keeper ??= new TokenKeeper(askDhan, (t) => {
+    const had = E.token;
+    E.token = t;
+    if (E.ws) dropFeed('new token');
+    if (!t) set('error', 'Dhan refused the token: waiting for a new one (the server job asks Trade Assistant for it)');
+    else if (had !== t && E.info.state === 'error') { set('idle', 'a new Dhan token is in'); E.lastLoadAt = 0; if (E.day) set('live', 'a new Dhan token is in'); }
+  }));
 }
 
 export function engineInfo(): EngineInfo {
@@ -107,6 +125,10 @@ async function step(): Promise<void> {
   if (!E.token || wd === 0 || wd === 6) return;
   if (E.day && E.day.date !== now.date) { dropFeed('a new day'); E.day = null; }
   if (now.min < FEED_FROM_MIN) { if (E.info.state !== 'idle') set('idle', 'starts at 09:05'); return; }
+
+  // the token, once a minute, not around a close (the close has Dhan to itself)
+  const toClose = 600_000 - ((((Date.now() - closeMsOf(now.date, 0)) % 600_000) + 600_000) % 600_000);
+  if (toClose > 8_000 && toClose < 590_000) void keeper().check();
 
   // the day: loaded once; looked at again every 30 s (a day list made again is picked up; the same list changes nothing)
   if (!E.loading && (!E.day || Date.now() - E.lastLoadAt > 30_000)) void load();
@@ -140,6 +162,7 @@ async function step(): Promise<void> {
       d.done.add(k);
       void runClose(d, k, closeMs).catch((e) => {
         // tried again (at most 3 times, 3 s apart): a close is decided once whatever happens (lib/algoLive/close.ts)
+        if (e instanceof DhanError && e.isAuth) void keeper().check(true); // a spare token takes over before the next try
         const n = (d.tries.get(k) ?? 0) + 1;
         d.tries.set(k, n);
         if (n < 3) { d.done.delete(k); d.retryAt.set(k, Date.now() + 3000); }
@@ -210,7 +233,7 @@ function openFeed(d: Day) {
   ws.onmessage = (e) => {
     if (!(e.data instanceof ArrayBuffer)) return;
     const dc = disconnectCode(e.data, 'feed');
-    if (dc !== undefined) { E.info.message = `feed: ${disconnectReason(dc)}`; return; }
+    if (dc !== undefined) { E.info.message = `feed: ${disconnectReason(dc)}`; if (dc >= 807) void keeper().check(true); return; }
     const at = Date.now();
     for (const { key, q } of parseFeedQuotes(e.data, at)) { const f = d.feeds.get(key); if (f) { f.push(q); E.packets++; } }
   };
@@ -228,7 +251,9 @@ function dropFeed(why: string) {
   E.ws = null; E.wsUp = false;
   if (E.reconnect) { clearTimeout(E.reconnect); E.reconnect = null; }
   if (ws) { try { ws.send(JSON.stringify({ RequestCode: 12 })); } catch { /* not open */ } try { ws.close(); } catch { /* gone */ } }
-  if (E.day && why !== 'after the last close') E.day.feeds.clear();
+  // a new token keeps the minutes so far: only the ones it was down are missing (a hole, filled below)
+  if (why === 'new token') E.wsDownAt ||= Date.now();
+  else if (E.day && why !== 'after the last close') E.day.feeds.clear();
 }
 
 function clientIdOf(token: string): string {
@@ -247,18 +272,38 @@ async function fetchRest(d: Day, sym: string): Promise<void> {
   d.rest.set(sym, { bars, upTo: Math.floor((startedAt - 10_000) / 60_000) * 60 });
 }
 
+/** how long after a feed hole its minutes are fetched first (269 stocks at 2.5 a second: under 2 minutes) */
+const REPAIR_S = 240;
+/** the stocks a finished feed hole still leaves without some minutes, the day's best 50 first */
+function holed(d: Day, syms: string[]): string[] {
+  // Dhan's candles cover a hole's last minute 10 s after it closed (fetchRest)
+  const end = Math.max(0, ...d.holes.map(([, b]) => b).filter((b) => Date.now() / 1000 - 10 >= b));
+  if (!end || Date.now() / 1000 - end > REPAIR_S) return []; // the normal round has them by then
+  const left = syms.filter((s) => (d.rest.get(s)?.upTo ?? 0) < end);
+  return bestFirst(d, left).slice(0, 20); // a few at a time, in turn: one stock Dhan has no candles for cannot block the rest
+}
+const bestFirst = (d: Day, syms: string[]) => {
+  const top = new Set((d.dayList ?? []).filter((x) => x.inList).map((x) => x.symbol));
+  const at = (s: string) => (s === NIFTY_SYM ? 0 : top.has(s) ? 1 : 2);
+  return [...syms].sort((a, b) => at(a) - at(b));
+};
+
 async function restOne(d: Day): Promise<void> {
   if (E.restBusy || !E.token) return;
-  const syms = [NIFTY_SYM, ...d.list.map((x) => x.symbol).filter((s) => d.preps.has(s))];
+  const every = [NIFTY_SYM, ...d.list.map((x) => x.symbol).filter((s) => d.preps.has(s))];
+  // after a feed drop: the stocks still missing those minutes first, as fast as allowed (Nifty and the day's best 50
+  // first of all), so the next close does not have to fetch them
+  const behind = E.wsUp ? holed(d, every) : [];
+  const syms = behind.length ? behind : every;
   // a round in about 9 minutes, never faster than 2.5 a second nor slower than one every 3 s
-  E.restNextAt = Date.now() + Math.min(3000, Math.max(400, 540_000 / syms.length));
+  E.restNextAt = Date.now() + (behind.length ? 400 : Math.min(3000, Math.max(400, 540_000 / syms.length)));
   // not in the second before / after a close: the close has the rate limit to itself
   const ms = (((Date.now() - closeMsOf(d.date, 0)) % 600_000) + 600_000) % 600_000; // ms since the last 10-minute close
   if (ms > 597_000 || ms < 3_000) return;
   E.restBusy = true;
   const sym = syms[d.restIdx++ % syms.length];
   try { await fetchRest(d, sym); }
-  catch (e) { if (e instanceof DhanError && e.isAuth) set('error', 'Dhan refused the token: generate a new one and open the Algo Live page'); }
+  catch (e) { if (e instanceof DhanError && e.isAuth) void keeper().check(true); }
   finally { E.restBusy = false; }
 }
 
@@ -296,9 +341,10 @@ async function runClose(d: Day, k: number, closeMs: number): Promise<void> {
   if (niftyM.gap) { await fetchRest(d, NIFTY_SYM); niftyM = minutesOf(NIFTY_SYM); }
   // the slow path, only for the stocks that need it (3 at a time, Dhan's rate limit)
   if (gaps.length) {
+    const order = bestFirst(d, gaps);
     let i = 0;
     await Promise.all(Array.from({ length: 3 }, async () => {
-      while (i < gaps.length) { const s = gaps[i++]; try { await fetchRest(d, s); const r = d.rest.get(s)!; today.set(s, r.bars.filter((b) => b.t < closeAt)); } catch { /* left out: "no data" */ } }
+      while (i < order.length) { const s = order[i++]; try { await fetchRest(d, s); const r = d.rest.get(s)!; today.set(s, r.bars.filter((b) => b.t < closeAt)); } catch { /* left out: "no data" */ } }
     }));
   }
   // (TP2) the day's list: kept once ranked (the state has it after the first close), else what ranking it needs
@@ -311,6 +357,8 @@ async function runClose(d: Day, k: number, closeMs: number): Promise<void> {
   if (res.dayList?.length) d.dayList = res.dayList;
   const r = await decideClose({ token: E.token!, settings, model, date: d.date, k, res, closeMs, by: 'engine', status: pre?.status ?? null, statusError: pre?.error ?? (pre ? undefined : 'not read before the close') });
   E.info.lastClose = { slot: k, decidedMs: r.tick.at - closeMs, feedMinutes, restFetched: gaps.length, at: Date.now() };
+  // a slow close says why, so a late order is never a mystery
+  if (!r.already && gaps.length) void note2(d, `${slotTime(k)}: ${gaps.length} of ${d.list.length} stocks had no complete live minutes (${E.wsUp ? 'the feed had dropped' : 'the feed is down'}), so they were fetched from Dhan at the close first: this is what makes an order late`);
   if (!r.already) void saveCloseFacts(liveStore, d.date, k, res.facts).catch(() => undefined);
 }
 

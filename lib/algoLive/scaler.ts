@@ -100,7 +100,8 @@ export const scaler = {
   /** (23 Dec 2026) "I added it myself": that warning is not shown or sent to his phone again today */
   dismiss: (token: string, key: string) => call<{ danger: ScalerDanger[] }>('danger', token, { dismiss: key }, 5000),
   /** (23 Dec 2026) no Dhan token needed: today's token from Trade Assistant's 08:45 auto-login (login: log in now if none) */
-  token: async (login = false): Promise<ScalerToken> => openReply<ScalerToken>(config().secret, (await call<{ sealed: Sealed }>('token', '', { login }, login ? 120_000 : 10_000)).sealed),
+  /** `refused`: a token Dhan no longer takes: Trade Assistant checks it itself and logs in again if that is so (28 Dec 2026) */
+  token: async (login = false, refused = ''): Promise<ScalerToken> => openReply<ScalerToken>(config().secret, (await call<{ sealed: Sealed }>('token', '', { login, ...(refused ? { refused } : {}) }, login || refused ? 120_000 : 10_000)).sealed),
   automation: (autoLogin: boolean) => call<{ autoLogin: boolean }>('automation', '', { autoLogin }, 10_000),
   notify: (title: string, message: string, urgent = false) => call<{ ok: true }>('notify', '', { title, message, urgent }, 10_000),
   squareOff: (token: string) => call<{ done: string[]; errors: string[] }>('squareoff', token, {}, 60_000),

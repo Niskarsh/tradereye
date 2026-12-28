@@ -36,6 +36,16 @@ so no more phone alerts for it).
 Dhan sockets: the job's recorder uses 1 market feed + 1 depth-20, the engine 1 market feed, a viewing Order Book tab 1 + 1,
 Charts 1: within Dhan's 5 per kind.
 
+## Two Dhan tokens at once (28 Dec 2026)
+
+The server job and every open Algo Live page each hand the engine their token every 30 s. When they differ, the one that
+works stays (`lib/algoLive/tokenKeeper.ts`): it is checked with Dhan once a minute and at once when a call is refused, and
+only then does another take over. Before this they took turns: every change threw the live feed away (28 Dec: the 09:35
+orders went out 114 s late) and a dead one stopped every later close ("Invalid Token"). A job whose token is refused tells
+Trade Assistant, which checks it and logs in again (trading-scaler `src/lib/tokens.ts`; an older trading-scaler just gives
+the same token back). After a feed drop the missing minutes are fetched first, so the next close is not slowed by them;
+a close that still had to fetch stocks says how many in the day's log.
+
 ## One-time setup
 1. Dhan web → My Profile → Access DhanHQ APIs → TOTP: copy the secret (the text under the QR code). Not saved earlier:
    turn TOTP off, set it up again, save the text, scan the new QR code into the phone.
