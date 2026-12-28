@@ -40,3 +40,5 @@ export function writeState(name: string, value: unknown) { mkdirSync(STATE_DIR, 
 /** the day's Instagram run (scripts/posts.ts writes it; Algo Live shows it) */
 export interface PostsMemo { date: string; done: boolean; tries: number; note: string; at: number }
 export const POSTS_FILE = 'posts.json';
+/** the day's momentum / reversal tagging (scripts/posts.ts writes it; Algo Live shows it): the same shape */
+export const TAGS_FILE = 'tags.json';

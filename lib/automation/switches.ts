@@ -25,9 +25,11 @@ export interface Switches {
   instaPost: boolean;
   /** ... and every slide as its own Instagram story */
   instaStories: boolean;
+  /** (28 Dec 2026) 16:00 IST: the day's trades are tagged momentum / reversal in the journal (lib/live/setupTag.ts) */
+  setupTags: boolean;
 }
-export const DEFAULTS: Switches = { autoLogin: true, trading: true, orderBook: true, bestFifty: true, liveRecording: true, instaPost: true, instaStories: true };
-export const SWITCH_KEYS = ['autoLogin', 'trading', 'orderBook', 'bestFifty', 'liveRecording', 'instaPost', 'instaStories'] as const;
+export const DEFAULTS: Switches = { autoLogin: true, trading: true, orderBook: true, bestFifty: true, liveRecording: true, instaPost: true, instaStories: true, setupTags: true };
+export const SWITCH_KEYS = ['autoLogin', 'trading', 'orderBook', 'bestFifty', 'liveRecording', 'instaPost', 'instaStories', 'setupTags'] as const;
 const KEY = 'setups/live/automation.json';
 
 export const istDate = (now = Date.now()) => new Date(now + 19_800_000).toISOString().slice(0, 10);

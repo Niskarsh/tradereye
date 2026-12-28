@@ -20,6 +20,7 @@ nothing (no trades, so no posts).
 | 09:15-15:30 | records the Order Book's saved list | Order Book recording |
 | 09:25 | the list becomes TP2's best 50, plus any stock traded today (always kept). Memory above `WORKER_MAX_RSS_MB`: the lowest-ranked untraded stock stops being recorded | Order Book: TP2's best 50 |
 | 15:30 | everything saved, the job exits | |
+| 16:00 (EventBridge) | the day's trades are tagged momentum / reversal in the journal (`lib/live/setupTag.ts`: today's move from the open to the entry, 10%+ of the usual daily range; with it = momentum, against it = reversal; flat: the bigger swing so far decides, else left blank). Tags already there are never changed. 16:30 tries again what failed. Past days: the button on that day in My Journal | Momentum / reversal tags |
 | 16:00 (EventBridge) | a day with trades: headless Chromium opens Socials → Posts with `?auto=1`: caption by Claude (the plain one if Claude fails), the post, then every slide as its own story, one by one. What is already up today is never posted again. No trades: nothing. 16:30: a second run, which only sends what 16:00 missed | | Instagram post · Instagram stories |
 
 The switches live in S3 (`setups/live/automation.json`, `lib/automation/switches.ts`), all on by default; `/api/automation`

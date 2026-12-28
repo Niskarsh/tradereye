@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { ownerGuard } from '@/lib/live/guard';
 import { getBeat, loadSwitches, saveSwitches, setBeat, tradingOff, workerAlive, type Switches, type WorkerBeat } from '@/lib/automation/switches';
 import { scaler } from '@/lib/algoLive/scaler';
-import { POSTS_FILE, readState, type PostsMemo } from '@/lib/worker/app';
+import { POSTS_FILE, readState, TAGS_FILE, type PostsMemo } from '@/lib/worker/app';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,7 +16,7 @@ export async function GET(req: Request) {
   const g = ownerGuard(req);
   if (!g.ok) return g.res;
   const s = await loadSwitches(true);
-  return NextResponse.json({ switches: s, tradingOff: tradingOff(s), worker: getBeat(), workerAlive: workerAlive(), posts: readState<PostsMemo>(POSTS_FILE) });
+  return NextResponse.json({ switches: s, tradingOff: tradingOff(s), worker: getBeat(), workerAlive: workerAlive(), posts: readState<PostsMemo>(POSTS_FILE), tags: readState<PostsMemo>(TAGS_FILE) });
 }
 
 export async function POST(req: Request) {

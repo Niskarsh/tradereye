@@ -1,4 +1,7 @@
 /**
+ * (28 Dec 2026) First of all, whatever the Instagram switches say: the day's trades are tagged momentum / reversal in the
+ * journal (/api/journal/tag-setups), with its own switch and its own memo. 16:30 tries again only what failed.
+ *
  * (23 Dec 2026) The 16:00 Instagram run, on the tradereye machine. EventBridge Scheduler (infra/terraform/social-timer.tf,
  * "tradereye-daily-posts": 16:00 and 16:30 IST, Monday to Friday) runs the Lambda tradereye-social-timer, which calls
  * /api/social/tick with { job: "posts" }; that route starts this script and answers at once:
@@ -12,7 +15,7 @@ import { closeSync, openSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { scaler } from '../lib/algoLive/scaler';
 import { loadSwitches } from '../lib/automation/switches';
-import { AppClient, BASE, POSTS_FILE, readState, STATE_DIR, writeState, type PostsMemo } from '../lib/worker/app';
+import { AppClient, BASE, POSTS_FILE, readState, STATE_DIR, TAGS_FILE, writeState, type PostsMemo } from '../lib/worker/app';
 import { ist, isWeekday } from '../lib/worker/plan';
 import { SESSION_COOKIE } from '../lib/auth/session';
 
@@ -28,6 +31,24 @@ function lock(): boolean {
     try { if (Date.now() - statSync(LOCK).mtimeMs > 30 * 60_000) { unlinkSync(LOCK); closeSync(openSync(LOCK, 'wx')); return true; } } catch { /* another run took it */ }
     return false;
   }
+}
+
+/** momentum / reversal in the journal; a failure here never stops the posting */
+async function tagSetups(): Promise<void> {
+  const prev = readState<PostsMemo>(TAGS_FILE);
+  const memo: PostsMemo = prev?.date === t.date ? prev : { date: t.date, done: false, tries: 0, note: '', at: Date.now() };
+  if (memo.done || !isWeekday(t)) return;
+  const save = (note: string, done: boolean) => { writeState(TAGS_FILE, { ...memo, note, done, at: Date.now() } satisfies PostsMemo); say(`Setup tags: ${note}`); };
+  try {
+    if (!(await loadSwitches(true)).setupTags) return save('switched off', true);
+    memo.tries += 1;
+    await app.signIn();
+    app.token = (await scaler.token(false).catch(() => ({ token: null }))).token ?? '';
+    // the last fills into the sheet first (the Live recording stops at 15:30); a failed read leaves what is there
+    await app.json('/api/live/sync', { includeRecent: false }).catch((e) => say(`Setup tags: could not read the last fills (${(e as Error).message})`));
+    const r = await app.json<{ summary: string; left: unknown[] }>('/api/journal/tag-setups', { date: t.date });
+    save(r.summary, !r.left.length || memo.tries >= 2);
+  } catch (e) { save(`failed: ${(e as Error).message}${memo.tries < 2 ? ' (tried again at 16:30)' : ': use the button on that day in My Journal'}`, memo.tries >= 2); }
 }
 
 async function run(): Promise<PostsMemo> {
@@ -70,7 +91,7 @@ async function run(): Promise<PostsMemo> {
 
 async function main() {
   if (!lock()) { say('another posting run is going: left to it'); return; }
-  try { await run(); }
+  try { await tagSetups(); await run(); }
   catch (e) {
     const prev = readState<PostsMemo>(POSTS_FILE);
     const tries = prev?.date === t.date ? prev.tries : 1;
